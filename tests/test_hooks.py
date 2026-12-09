@@ -55,10 +55,12 @@ class ProjectMemoryHooks(unittest.TestCase):
             **extra,
         })
 
-    def append(self, note, receipt=None, workspace=None, cwd=None):
+    def append(self, note, receipt=None, workspace=None, cwd=None, title=None):
         args = [sys.executable, str(SCRIPT), "append", note]
         if receipt:
             args.append(receipt)
+        if title is not None:
+            args.extend(("--title", title))
         if workspace:
             args.extend(("--workspace", str(workspace)))
         return subprocess.run(args, cwd=cwd or self.workspace, capture_output=True, check=True)
@@ -130,6 +132,60 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.log.write_text(f"# Existing entry\n\n<!-- codex-turn:{receipt} -->\n", encoding="utf-8")
         self.append("duplicate", receipt)
         self.assertNotIn("duplicate", self.log.read_text(encoding="utf-8"))
+
+    def test_creation_and_append_use_one_date_title_with_named_tasks(self):
+        self.append("- 结果：修复导出", title="修复导出\n并回归")
+        self.append("- 验证：空记录测试通过", title="核对空记录")
+        log = self.log.read_text(encoding="utf-8")
+        self.assertTrue(log.startswith(f"# {date.today()}\n\n"))
+        self.assertEqual(log.count(f"# {date.today()}\n"), 1)
+        self.assertRegex(log, r"(?m)^## \d{2}:\d{2} 修复导出 并回归$")
+        self.assertRegex(log, r"(?m)^## \d{2}:\d{2} 核对空记录$")
+
+    def test_existing_workbuddy_log_is_appended_without_rewriting_bytes(self):
+        self.memory.mkdir(parents=True)
+        existing = f"# {date.today()} 工作日志\r\n\r\n## 人工联调\r\n\r\n- 已检查文件。".encode("utf-8-sig")
+        self.log.write_bytes(existing)
+
+        self.append("旧命令格式依然可用")
+        self.append("- 决策：继续沿用旧接口", title="确认接口")
+        log = self.log.read_bytes()
+        self.assertTrue(log.startswith(existing))
+        self.assertNotIn(f"# {date.today()}".encode(), log[len(existing):])
+        self.assertIn("确认接口", log[len(existing):].decode())
+
+    def test_daily_preview_keeps_recent_complete_task_sections(self):
+        self.memory.mkdir(parents=True)
+        self.log.write_text(
+            f"# {date.today()} 工作日志\n\n"
+            "## 较早任务\n\n" + "- 较早记录\n" * 220 +
+            "\n## 修改导出\n\n- 决策：拆分验证入口\n"
+            "\n## 核对输出\n\n- 验证：通过\n- 后续：补文档\n",
+            encoding="utf-8",
+        )
+        text = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        excerpt = text.split(f"### {self.log.name}\n", 1)[1]
+        self.assertLessEqual(len(excerpt), 1500)
+        self.assertNotIn("较早任务", excerpt)
+        self.assertIn("## 修改导出\n\n- 决策：拆分验证入口", excerpt)
+        self.assertIn("## 核对输出\n\n- 验证：通过\n- 后续：补文档", excerpt)
+
+    def test_oversized_task_retains_title_and_tail_without_fenced_payload(self):
+        self.memory.mkdir(parents=True)
+        fence = "\x60" * 3
+        self.log.write_text(
+            f"# {date.today()}\n\n## 批量校验\n\n" + "- 执行记录\n" * 300 +
+            f"\n{fence}text\n## 代码内的伪标题\n原始工具输出\n{fence}\n" +
+            "\n### 验证结果\n\n- 数据总量核对通过\n",
+            encoding="utf-8",
+        )
+        context = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
+        excerpt = context.split(f"### {self.log.name}\n", 1)[1]
+        self.assertLessEqual(len(excerpt), 1500)
+        self.assertIn("## 批量校验\n[本任务部分内容省略]", excerpt)
+        self.assertIn("### 验证结果\n\n- 数据总量核对通过", excerpt)
+        self.assertNotIn("代码内的伪标题", excerpt)
+        self.assertNotIn("原始工具输出", excerpt)
 
     def test_antigravity_global_install_is_repeatable_and_preserves_other_hooks(self):
         config_dir = self.root / "Antigravity config with spaces"

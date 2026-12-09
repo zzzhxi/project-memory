@@ -34,6 +34,16 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`，只更新 `projec
 
 长期约定保存在 `.workbuddy/memory/MEMORY.md`。每日成果追加到 `.workbuddy/memory/YYYY-MM-DD.md`。启动时读取长期记忆和今天、昨天的日志。纯调研等无文件变化的成果仍按交付规则记录。回合基准存放在由 Git 忽略的 `.workbuddy/.hook-state/`。
 
+新建日期日志以 `# YYYY-MM-DD` 开头，每项实质性工作按 `## HH:MM 任务标题` 分节。正文按实际情况写目标、改动、决策、验证和下一步。长期记忆按项目需要分节记录概况与边界、技术栈和入口、关键决策、长期维护规则或已确认的常见问题。已有项目文档时，在记忆里留下相对路径和查阅用途，详细内容以对应文档为准。
+
+原有 WorkBuddy 日志保留原文，插件只追加新节。长日志的启动预览在原有字符预算内优先放入完整的最近任务节。遇到单节过长时，保留任务标题和靠后的记录，完整内容可按需回查。
+
+```sh
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" append "- 验证：回归测试通过" --title "修复导出超时"
+```
+
+手动追加时，从需要记录的工作区运行该脚本，按实际位置调整脚本路径。
+
 Codex 的 Git 项目使用当前工作树根目录。Antigravity 在已挂载项目范围内定位 Git 根，若项目只挂载了子目录，则以该子目录为边界。两个客户端打开相同的项目根目录时，读写的是同一套文件。普通目录按各客户端打开的工作区定位。无项目的 Antigravity 对话跳过记忆。
 
 并行聊天在同一个工作树运行时，文件变化可能来自另一个聊天。补写提示会让助手先核实归属。在项目里创建空文件 `.workbuddy/memory.disabled` 可以暂停该项目的记忆操作。

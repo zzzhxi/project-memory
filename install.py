@@ -53,6 +53,8 @@ def antigravity_command(script):
 
 
 def install_antigravity(directory):
+    package_manifest = PACKAGE / ".antigravity-plugin" / "plugin.json"
+    version = json.loads(package_manifest.read_text(encoding="utf-8"))["version"]
     directory = directory.expanduser().resolve()
     config_path = directory / "hooks.json"
     original = config_path.read_bytes() if config_path.exists() else None
@@ -85,7 +87,7 @@ def install_antigravity(directory):
         pending.replace(config_path)
     finally:
         pending.unlink(missing_ok=True)
-    print(f"Registered Project Memory in {config_path}. Restart the Antigravity App and open a project.")
+    print(f"Registered Project Memory {version} in {config_path}. Restart the Antigravity App and open a project.")
 
 
 def main():

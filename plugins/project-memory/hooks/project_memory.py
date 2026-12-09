@@ -1,3 +1,4 @@
+import argparse
 import json
 import os
 import re
@@ -14,6 +15,10 @@ from uuid import uuid4
 SCRIPT = Path(__file__).resolve()
 SUMMARY_LIMIT = 3000
 DAILY_CONTEXT_LIMIT = 1500
+DAILY_PREVIEW_NOTICE = "[最近任务节选，完整记录见当日日志]"
+PREVIEW_TRUNCATION = "[本任务部分内容省略]"
+TASK_HEADING = re.compile(r"^ {0,3}#{1,2}[ \t]+\S")
+CODE_FENCE = re.compile(r"^ {0,3}(~{3,}|\x60{3,})(.*)$")
 RECEIPT_PATTERN = re.compile(r"[a-f0-9]{32}")
 RECEIPT_COMMENT = re.compile(r"(?m)^<!-- (?:project-memory|codex)-turn:[a-f0-9]{32} -->\s*$")
 LEGACY_SCRIPT = ".workbuddy/project-memory.py"
@@ -46,14 +51,76 @@ def context(event, text, antigravity=False):
 
 
 def append_command(receipt=None, workspace=None):
-    args = [sys.executable, str(SCRIPT), "append", "摘要"]
+    args = [sys.executable, str(SCRIPT), "append", "记录要点"]
     if receipt:
         args.append(receipt)
+    args.extend(("--title", "任务标题"))
     if workspace:
         args.extend(("--workspace", str(workspace)))
     if os.name == "nt":
         return "& " + " ".join("'" + arg.replace("'", "''") + "'" for arg in args)
     return shlex.join(args)
+
+
+def recent_log_sections(text):
+    lines = []
+    fence = None
+    for line in text.splitlines():
+        match = CODE_FENCE.match(line)
+        if match:
+            marker, suffix = match.groups()
+            if fence is None:
+                fence = marker
+                lines.append("[代码块见原日志]")
+            elif marker.startswith(fence) and not suffix.strip():
+                fence = None
+            continue
+        if fence is not None:
+            continue
+        if TASK_HEADING.match(line) and lines:
+            yield "\n".join(lines).strip()
+            lines = []
+        lines.append(line)
+    if lines:
+        yield "\n".join(lines).strip()
+
+
+def clip_latest_section(section, allowance):
+    first, _, body = section.partition("\n")
+    if TASK_HEADING.match(first):
+        heading = first if len(first) <= 180 else first[:179] + "…"
+        prefix = heading + "\n" + PREVIEW_TRUNCATION
+    else:
+        prefix = PREVIEW_TRUNCATION
+        body = section
+    tail = []
+    remaining = allowance - len(prefix)
+    for line in reversed(body.rstrip().splitlines()):
+        if len(line) + 1 > remaining:
+            if not tail and remaining > 2:
+                tail.append("…" + line[-(remaining - 2):])
+            break
+        tail.append(line)
+        remaining -= len(line) + 1
+    return "\n".join([prefix, *reversed(tail)])
+
+
+def daily_preview(text):
+    if len(text) <= DAILY_CONTEXT_LIMIT:
+        return text
+    remaining = DAILY_CONTEXT_LIMIT - len(DAILY_PREVIEW_NOTICE)
+    kept = []
+    for section in reversed(list(recent_log_sections(text))):
+        if not section:
+            continue
+        allowance = remaining - 2
+        if len(section) > allowance:
+            if not kept:
+                kept.append(clip_latest_section(section, allowance))
+            break
+        kept.append(section)
+        remaining -= len(section) + 2
+    return "\n\n".join([DAILY_PREVIEW_NOTICE, *reversed(kept)])
 
 
 class ProjectMemory:
@@ -118,8 +185,8 @@ class ProjectMemory:
             text = RECEIPT_COMMENT.sub("", raw).strip()
             if name == "MEMORY.md":
                 text = text[:SUMMARY_LIMIT]
-            elif len(text) > DAILY_CONTEXT_LIMIT:
-                text = "[当日日志尾部]\n" + text[-DAILY_CONTEXT_LIMIT:]
+            else:
+                text = daily_preview(text)
             if text:
                 parts.append(f"### {name}\n{text}")
         return "\n\n".join(parts)
@@ -166,7 +233,7 @@ class ProjectMemory:
                         return log
         return None
 
-    def append(self, summary, receipt):
+    def append(self, summary, receipt, title=None):
         now = datetime.now()
         if receipt and (recorded := self.existing_entry(receipt, now.date())):
             return recorded
@@ -175,9 +242,10 @@ class ProjectMemory:
             raise OSError("Daily log must be stored inside the workspace memory directory.")
         self.memory.mkdir(parents=True, exist_ok=True)
         marker = f"\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
+        heading = f"## {now:%H:%M}" + (f" {title}" if title else "")
         with log.open("ab") as file:
-            separator = "\n\n" if file.tell() else ""
-            entry = f"{separator}## {now:%H:%M}\n\n{summary}\n{marker}"
+            separator = "\n\n" if file.tell() else f"# {now.date()}\n\n"
+            entry = f"{separator}{heading}\n\n{summary}\n{marker}"
             file.write(entry.encode("utf-8"))
         return log
 
@@ -213,7 +281,7 @@ class ProjectMemory:
         return (
             "工作区文件发生变化，本轮缺少项目日志回执。请核实是否有你在本轮完成的实质性成果，"
             "并遵守用户对记忆的指示。确需补记时，"
-            f"从当前工作区运行 {append_command(receipt, workspace)} 追加一次简短摘要，然后交付。"
+            f"从当前工作区运行 {append_command(receipt, workspace)}，按项目记忆规则追加一次任务记录。"
             "如果变化来自其他会话、只属于临时产物或已有本轮记录，直接完成答复。"
         )
 
@@ -309,24 +377,25 @@ def main():
         print(json.dumps(output))
         return
 
-    args = sys.argv[2:]
-    selected = Path(args[-1]).resolve() if len(args) >= 3 and args[-2] == "--workspace" else None
-    if selected is not None:
-        args = args[:-2]
-    if sys.argv[1] != "append" or len(args) not in (1, 2) or not args[0].strip():
-        raise SystemExit('Usage: project_memory.py append "summary" [receipt] [--workspace path]')
-    summary = args[0].strip()
-    receipt = args[1] if len(args) == 2 else None
-    if receipt is not None and not RECEIPT_PATTERN.fullmatch(receipt):
-        raise SystemExit("Invalid turn receipt.")
+    if sys.argv[1] != "append" or len(sys.argv) < 3 or not sys.argv[2].strip():
+        raise SystemExit('Usage: project_memory.py append "summary" [receipt] [--title task] [--workspace path]')
+    summary = sys.argv[2].strip()
+    options = argparse.ArgumentParser(prog="project_memory.py append")
+    options.add_argument("receipt", nargs="?")
+    options.add_argument("--title")
+    options.add_argument("--workspace", type=Path)
+    args = options.parse_args(sys.argv[3:])
+    if args.receipt is not None and not RECEIPT_PATTERN.fullmatch(args.receipt):
+        options.error("Invalid turn receipt.")
+    title = " ".join(args.title.split()) if args.title else None
     cwd = Path.cwd().resolve()
-    workspace = selected or workspace_root(cwd)
+    workspace = args.workspace.resolve() if args.workspace else workspace_root(cwd)
     if not cwd.is_relative_to(workspace):
         raise SystemExit("Run the append command from the selected workspace.")
     project = ProjectMemory(workspace)
     if not project.available():
         raise SystemExit("Project memory is unavailable for this workspace.")
-    log = project.append(summary, receipt)
+    log = project.append(summary, args.receipt, title)
     print(log.relative_to(project.root).as_posix())
 
 
