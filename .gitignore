@@ -1,3 +1,5 @@
 __pycache__/
 # Local project memory, archives, and hook state
 .workbuddy/
+# 本地部署验收记录与项目协作说明，不进入仓库
+AGENTS.md

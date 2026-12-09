@@ -29,17 +29,19 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`，只更新 `projec
 | 阶段 | Codex | Antigravity App |
 | --- | --- | --- |
 | 提供项目记忆规则 | `SessionStart` 在开局、恢复及压缩后提供规则和读写命令。 | `SessionStart` 在新聊天开局提供规则和读写命令。 |
-| 记录本轮基准 | `UserPromptSubmit` 记录文件状态并给出日志回执。 | `PreInvocation` 在一次执行的首个模型调用前记录文件状态并给出日志回执。 |
+| 记录本轮基准 | `UserPromptSubmit` 记录文件状态，本轮提示只带一个日志回执。 | `PreInvocation` 在一次执行的首个模型调用前记录文件状态，本轮提示只带一个日志回执。 |
 | 漏记时补写 | `Stop` 检测有文件变化且无本轮日志时，请助手核实并补写一次。 | `Stop` 在正常结束且后台任务已完成时做同样的检查，续跑、中断或报错时放行。 |
 
 只有任务涉及项目修改、续接或历史时，助手才用 `read` 读取记忆正文。通用问答和简单查看指定文件可直接进行。读取顺序是 `MEMORY.md`，然后是实际存在的最近两篇日期日志，从新到旧。即便几天没有记日志，也能找到上次工作的记录。回查早期问题时，用 `rg --hidden` 按日期或关键词搜索对应记忆和归档。
 
+完整的读取和追加命令只在会话开局给出一次。之后每轮只注入一句提示和 32 位回执，正文写入开局给出的追加命令，回执放在正文之后。这样每轮上下文不重复携带 Python 和脚本路径。
+
 长期约定保存在 `.workbuddy/memory/MEMORY.md`。用户要求记住或更正稳定约定时，助手创建或原地更新长期笔记，并在当天记录这次决定。长期笔记控制在 3000 字符内，适合记录项目边界、关键入口、稳定决策和已确认的维护规则。已有项目文档时，留下相对路径和查阅用途。
 
-有跨会话价值的内容只追加到按本地日期命名的 `.workbuddy/memory/YYYY-MM-DD.md`。正文使用自由 Markdown。标题、时间、列表和行内前缀按实际内容写在正文里即可。普通问答和简单查看不写日志。每篇日志的读取预览至多 1500 字符，优先显示最近内容。
+有跨会话价值的内容只追加到按本地日期命名的 `.workbuddy/memory/YYYY-MM-DD.md`。正文使用自由 Markdown，一次追加就是一条任务。插件在正文前补 `## HH:MM`：正文开头已有标题时取其中的文字作为任务标题，没有标题时只保留时间。同一条任务内部的后续小节用 `###`。普通问答和简单查看不写日志。每篇日志的读取预览至多 1500 字符，优先显示最近内容。
 
 ```markdown
-## 修复空表导出超时
+## 14:32 修复空表导出超时
 
 - 导出流程收到空结果后没有结束。在 `src/export.py` 加入空结果处理，直接返回带表头的文件。
 - 空表导出的文件包含表头，普通报表的列顺序和数据保持一致。
@@ -56,7 +58,7 @@ python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" 
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" append "补充空表导出的示例，并核对列名。"
 ```
 
-手动读写时，从对应工作区运行脚本，并按实际位置调整脚本路径。既有的 `--title` 参数仍可显式添加一个 Markdown 二级标题。
+手动读写时，从对应工作区运行脚本，并按实际位置调整脚本路径。`--title` 可以指定任务标题，优先于正文开头的标题。
 
 Codex 的 Git 项目使用当前工作树根目录。Antigravity 在已挂载项目范围内定位 Git 根，若项目只挂载了子目录，则以该子目录为边界。两个客户端打开相同的项目根目录时，读写的是同一套文件。普通目录按各客户端打开的工作区定位。无项目的 Antigravity 对话跳过记忆。
 
@@ -74,6 +76,6 @@ Git 忽略规则只对尚未跟踪的文件生效。旧日志若已被跟踪，�
 
 ## 执行内容
 
-两个客户端的 Hook 都调用同一个 `project_memory.py`，只访问选定工作区的记忆文件和辅助状态，用文件元数据判断项目是否发生变化。Windows 安装程序使用 PowerShell 的编码命令处理带空格的启动路径。Codex 包内的命令调用 `hooks/run-hook.cmd`，Antigravity 全局配置使用安装时的 Python 解释器和脚本绝对路径。
+两个客户端的 Hook 都调用同一个 `project_memory.py`，只访问选定工作区的记忆文件和辅助状态，用文件元数据判断项目是否发生变化。Git 项目用 `git ls-files` 列出文件，没有 Git 或 Git 不可用时改用目录遍历；两种情况都只记录文件名、大小和修改时间，并对目录做一次解析，避免链接把范围带到工作区之外。超过一天的回合状态会在下一轮开始时清理。Windows 安装程序使用 PowerShell 的编码命令处理带空格的启动路径。Codex 包内的命令调用 `hooks/run-hook.cmd`，Antigravity 全局配置使用安装时的 Python 解释器和脚本绝对路径。
 
 [Codex Hooks 文档](https://learn.chatgpt.com/docs/hooks) · [Antigravity Hooks 文档](https://antigravity.google/docs/hooks/) · [Antigravity 插件文档](https://antigravity.google/docs/build-plugins/)

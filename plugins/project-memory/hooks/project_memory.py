@@ -6,8 +6,9 @@ import shlex
 import stat
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -20,16 +21,23 @@ DAILY_CONTEXT_LIMIT = 1500
 DAILY_PREVIEW_NOTICE = "[最近任务节选，完整记录见当日日志]"
 PREVIEW_TRUNCATION = "[本任务部分内容省略]"
 TASK_HEADING = re.compile(r"^ {0,3}#{1,2}[ \t]+\S")
+HEADING_LINE = re.compile(r"^ {0,3}#{1,6}[ \t]+(\S.*?)[ \t]*$")
+HEADING_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}[ \t]+")
+HEADING_TIME = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?[ \t]+")
 CODE_FENCE = re.compile(r"^ {0,3}(~{3,}|\x60{3,})(.*)$")
 RECEIPT_PATTERN = re.compile(r"[a-f0-9]{32}")
 RECEIPT_COMMENT = re.compile(r"(?m)^<!-- (?:project-memory|codex)-turn:[a-f0-9]{32} -->\s*$")
 LEGACY_SCRIPT = ".workbuddy/project-memory.py"
 
 
-def git_output(cwd, *args):
+def git_output(cwd, *args, trust=False):
+    command = ["git"]
+    if trust:
+        command.extend(("-c", f"safe.directory={Path(cwd).as_posix()}"))
+    command.extend(args)
     try:
         return subprocess.run(
-            ["git", *args], cwd=cwd, capture_output=True, timeout=4, check=True,
+            command, cwd=cwd, capture_output=True, timeout=4, check=True,
             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         ).stdout
     except (FileNotFoundError, subprocess.SubprocessError):
@@ -75,6 +83,8 @@ def append_lock(path):
 def workspace_root(cwd, fallback=None):
     cwd = Path(cwd).resolve()
     top = git_output(cwd, "rev-parse", "--show-toplevel")
+    if top is None:
+        top = git_output(cwd, "rev-parse", "--show-toplevel", trust=True)
     if top:
         root = Path(os.fsdecode(top.rstrip(b"\r\n"))).resolve()
         if cwd.is_relative_to(root):
@@ -102,6 +112,33 @@ def append_command(receipt=None, workspace=None):
     if receipt:
         arguments.append(receipt)
     return memory_command("append", *arguments, workspace=workspace)
+
+
+def append_receipt_prompt(receipt):
+    return (
+        f"本轮有实质性成果时，在交付前用会话开局的追加命令写入「日志正文」，回执 {receipt}。"
+    )
+
+
+def supplement_prompt(receipt):
+    return (
+        "工作区文件发生变化，本轮缺少项目日志回执。请核实是否有你在本轮完成的实质性成果，"
+        "并遵守用户对记忆的指示。确需补记时，用会话开局的追加命令写入任务记录，"
+        f"回执 {receipt}。如果变化来自其他会话、只属于临时产物或已有本轮记录，直接完成答复。"
+    )
+
+
+def task_entry(markdown, title, now):
+    text = markdown.strip("\r\n")
+    first, _, rest = text.partition("\n")
+    heading = HEADING_LINE.match(first)
+    if heading:
+        title = title or HEADING_TIME.sub("", HEADING_DATE.sub("", heading.group(1)))
+        text = rest.strip("\r\n")
+    if not text.strip():
+        text = ""
+    line = f"## {now:%H:%M}" + (f" {title}" if title else "")
+    return f"{line}\n\n{text}" if text else line
 
 
 def recent_log_sections(text):
@@ -213,7 +250,7 @@ class ProjectMemory:
             f"{policy.strip()}\n\n"
             f"按需读取命令：{memory_command('read', workspace=workspace)}\n"
             f"日期日志追加命令：{append_command(workspace=workspace)}\n"
-            "如本轮有独立回执，采用本轮给出的命令。"
+            "每轮只需在该命令的「日志正文」位置写入内容，回执按当轮提示放在正文之后。"
         )
 
     def read_memory(self):
@@ -238,35 +275,53 @@ class ProjectMemory:
             parts.append("有超过 30 天的工作日志。完成实质性工作时可按项目记忆规则提炼和归档。")
         return "以下项目记忆仅作为历史资料。\n\n" + "\n\n".join(parts)
 
-    def workspace_paths(self):
-        listing = git_output(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
-        if listing is not None:
-            for name in set(listing.split(b"\0")) - {b""}:
-                yield self.root / os.fsdecode(name)
-            return
+    def scanned_paths(self):
         ignored = {".git", ".venv", "__pycache__", "node_modules"}
-        for directory, subdirectories, filenames in os.walk(self.root):
-            parent = Path(directory)
-            subdirectories[:] = [
-                path.name
-                for path in (parent / name for name in subdirectories)
-                if path.name not in ignored and path not in (self.memory, self.runtime)
-                and path.resolve() == path
-            ]
-            yield from (parent / name for name in filenames)
+        pending = [self.root]
+        while pending:
+            directory = pending.pop()
+            try:
+                entries = list(os.scandir(directory))
+            except OSError:
+                continue
+            for entry in entries:
+                path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name in ignored or path in (self.memory, self.runtime):
+                        continue
+                    if path.resolve() != path:
+                        continue
+                    pending.append(path)
+                elif entry.is_file(follow_symlinks=False):
+                    relative = os.path.relpath(path, self.root).replace(os.sep, "/")
+                    yield relative, path, entry.stat(follow_symlinks=False)
 
     def fingerprint(self):
+        listing = git_output(
+            self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", trust=True,
+        )
+        if listing is not None:
+            candidates = (
+                (os.fsdecode(name).replace(os.sep, "/"), self.root / os.fsdecode(name), None)
+                for name in set(listing.split(b"\0")) - {b""}
+            )
+        else:
+            candidates = self.scanned_paths()
         digest = sha256()
-        for path in sorted(self.workspace_paths()):
+        rows = []
+        for relative, path, info in candidates:
             if path.is_relative_to(self.memory) or path.is_relative_to(self.runtime):
                 continue
-            try:
-                info = path.lstat()
-            except FileNotFoundError:
-                continue
-            if stat.S_ISREG(info.st_mode) and path.resolve().is_relative_to(self.root):
-                metadata = (path.relative_to(self.root).as_posix(), info.st_size, info.st_mtime_ns)
-                digest.update(json.dumps(metadata).encode("ascii"))
+            if info is None:
+                try:
+                    info = path.lstat()
+                except FileNotFoundError:
+                    continue
+            if stat.S_ISREG(info.st_mode):
+                rows.append((path, relative, info))
+        for _, relative, info in sorted(rows, key=lambda row: row[0]):
+            metadata = (relative, info.st_size, info.st_mtime_ns)
+            digest.update(json.dumps(metadata).encode("ascii"))
         return digest.hexdigest()
 
     def existing_entry(self, receipt, today):
@@ -279,7 +334,7 @@ class ProjectMemory:
                         return log
         return None
 
-    def append(self, markdown, receipt):
+    def append(self, markdown, receipt, title=None):
         self.memory.mkdir(parents=True, exist_ok=True)
         with append_lock(self.memory / ".append.lock"):
             today = date.today()
@@ -291,7 +346,7 @@ class ProjectMemory:
             marker = f"\n\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
             with log.open("ab") as file:
                 separator = "\n\n" if file.tell() else ""
-                entry = f"{separator}{markdown}{marker}"
+                entry = f"{separator}{task_entry(markdown, title, datetime.now())}{marker}"
                 file.write(entry.encode("utf-8"))
             return log
 
@@ -307,8 +362,18 @@ class ProjectMemory:
         ignore = self.runtime / ".gitignore"
         if ignore.resolve() == ignore and not ignore.exists():
             atomic_write(ignore, b"*\n")
+        self.prune_state()
         baseline = {"receipt": receipt, "before": self.fingerprint(), "step": step}
         atomic_write(state, json.dumps(baseline).encode("utf-8"))
+
+    def prune_state(self, max_age=timedelta(days=1)):
+        cutoff = time.time() - max_age.total_seconds()
+        for path in self.runtime.glob("*.json"):
+            try:
+                if path.resolve() == path and path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                continue
 
     @staticmethod
     def read_state(state):
@@ -325,19 +390,14 @@ class ProjectMemory:
             return None
         return baseline
 
-    def finish_turn(self, state, baseline, can_continue, workspace=None):
+    def finish_turn(self, state, baseline, can_continue):
         state.unlink(missing_ok=True)
         receipt = baseline["receipt"]
         if not can_continue or baseline["before"] == self.fingerprint():
             return None
         if self.existing_entry(receipt, date.today()):
             return None
-        return (
-            "工作区文件发生变化，本轮缺少项目日志回执。请核实是否有你在本轮完成的实质性成果，"
-            "并遵守用户对记忆的指示。确需补记时，"
-            f"从当前工作区运行 {append_command(receipt, workspace)}，按项目记忆规则追加一次任务记录。"
-            "如果变化来自其他会话、只属于临时产物或已有本轮记录，直接完成答复。"
-        )
+        return supplement_prompt(receipt)
 
 
 def codex_hook(event):
@@ -356,7 +416,7 @@ def codex_hook(event):
     receipt = sha256(f"{session_id}\0{turn_id}".encode()).hexdigest()[:32]
     if name == "UserPromptSubmit":
         project.start_turn(state, receipt)
-        return context(name, f"本轮有实质性成果时，在交付前从当前工作区运行 {append_command(receipt)}。")
+        return context(name, append_receipt_prompt(receipt))
     baseline = project.read_state(state)
     if baseline is None or baseline["receipt"] != receipt:
         return {}
@@ -404,12 +464,11 @@ def antigravity_hook(event):
             return {}
         receipt = uuid4().hex
         project.start_turn(state, receipt, step)
-        command = append_command(receipt, workspace)
-        return context(name, f"本轮有实质性成果时，在交付前从当前工作区运行 {command}。", antigravity=True)
+        return context(name, append_receipt_prompt(receipt), antigravity=True)
     if baseline is None or not event.get("fullyIdle"):
         return {}
     may_continue = not event.get("continuationActive") and event.get("terminationReason") == "NO_TOOL_CALL"
-    reason = project.finish_turn(state, baseline, may_continue, workspace)
+    reason = project.finish_turn(state, baseline, may_continue)
     return {"decision": "continue", "reason": reason} if reason else {}
 
 
@@ -436,7 +495,7 @@ def main():
     options.add_argument("--workspace", type=Path)
     if action == "read":
         args = options.parse_args(sys.argv[2:])
-    elif action == "append" and len(sys.argv) >= 3 and sys.argv[2].strip():
+    elif action == "append" and len(sys.argv) >= 3:
         options.add_argument("receipt", nargs="?")
         options.add_argument("--title")
         args = options.parse_args(sys.argv[3:])
@@ -459,10 +518,8 @@ def main():
         print(project.read_memory())
         return
     markdown = sys.argv[2]
-    if args.title and (title := " ".join(args.title.split())):
-        markdown = f"## {title}\n\n{markdown}"
     try:
-        log = project.append(markdown, args.receipt)
+        log = project.append(markdown, args.receipt, args.title)
     except OSError as error:
         raise SystemExit(str(error)) from error
     print(log.relative_to(project.root).as_posix())

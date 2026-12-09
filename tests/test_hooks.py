@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -141,6 +142,54 @@ class ProjectMemoryHooks(unittest.TestCase):
             "continue",
         )
 
+    def test_memory_changes_do_not_count_as_workspace_changes(self):
+        self.codex("UserPromptSubmit")
+        self.append("note")
+        self.assertEqual(self.codex("Stop"), {})
+
+    def test_fingerprint_detects_nested_change_without_git(self):
+        (self.child / "src").mkdir()
+        target = self.child / "src" / "a.js"
+        target.write_text("a", encoding="utf-8")
+        fields = {"workspacePaths": [str(self.child)]}
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1, **fields)
+        target.write_text("changed", encoding="utf-8")
+        stop = self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL", **fields)
+        self.assertEqual(stop["decision"], "continue")
+        self.assertNotIn("project_memory.py", stop["reason"])
+        self.assertRegex(stop["reason"], r"[a-f0-9]{32}")
+
+    def test_linked_directory_outside_workspace_is_ignored(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("secret", encoding="ascii")
+        link = self.workspace / "linked"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            if os.name != "nt" or subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(link), str(outside)],
+                capture_output=True,
+            ).returncode:
+                self.skipTest("Creating directory links requires extra privileges")
+        fields = {"workspacePaths": [str(self.workspace)]}
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1, **fields)
+        (outside / "secret.txt").write_text("changed", encoding="ascii")
+        self.assertEqual(self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL", **fields), {})
+
+    def test_stale_hook_state_is_pruned_on_next_turn(self):
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1)
+        runtime = self.workspace / ".workbuddy" / ".hook-state"
+        stale = runtime / ("0" * 64 + ".json")
+        stale.write_text("{}", encoding="utf-8")
+        old = time.time() - 2 * 24 * 3600
+        os.utime(stale, (old, old))
+        fresh = runtime / ("1" * 64 + ".json")
+        fresh.write_text("{}", encoding="utf-8")
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=2)
+        self.assertFalse(stale.exists())
+        self.assertTrue(fresh.exists())
+
     def test_repo_ignore_rule_keeps_memory_out_of_git(self):
         self.git("init", "-q")
         (self.workspace / ".gitignore").write_bytes((REPO / ".gitignore").read_bytes())
@@ -223,6 +272,22 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn("暂无长期笔记或日期日志", self.read())
         self.assertFalse(self.memory.exists())
 
+    def test_turn_prompt_keeps_only_receipt_and_reuses_session_command(self):
+        codex_start = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        antigravity_start = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
+        for policy in (codex_start, antigravity_start):
+            self.assertIn("日期日志追加命令", policy)
+
+        codex_prompt = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
+        antigravity_prompt = self.antigravity(
+            "PreInvocation", invocationNum=0, initialNumSteps=1,
+        )["injectSteps"][0]["systemMessage"]["systemMessage"]
+        for prompt in (codex_prompt, antigravity_prompt):
+            self.assertLess(len(prompt), 100)
+            self.assertEqual(len(RECEIPT.findall(prompt)), 1)
+            self.assertNotIn("python", prompt)
+            self.assertNotIn("project_memory.py", prompt)
+
     def test_antigravity_stop_continues_once_and_preserves_existing_entries(self):
         self.append("已有记录")
         start = self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=4)
@@ -275,12 +340,27 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.append("duplicate", receipt)
         self.assertNotIn("duplicate", self.log.read_text(encoding="utf-8"))
 
-    def test_append_preserves_author_markdown_without_adding_headings(self):
-        body = "整理导出流程。  \n空表也返回列名。\n"
-        followup = "### 追加\n\n- 补测普通报表，列顺序正确。"
-        self.append(body)
-        self.append(followup)
-        self.assertEqual(self.log.read_bytes(), f"{body}\n\n{followup}".encode("utf-8"))
+    def test_append_adds_timestamped_heading_and_keeps_author_markdown(self):
+        self.append("整理导出流程。  \n空表也返回列名。\n")
+        self.append("### 追加\n\n- 补测普通报表，列顺序正确。")
+        text = self.log.read_text(encoding="utf-8")
+        self.assertRegex(text, r"\A## \d{2}:\d{2}\n\n整理导出流程。  \n空表也返回列名。\n")
+        self.assertRegex(
+            text,
+            r"\n\n## \d{2}:\d{2} 追加\n\n- 补测普通报表，列顺序正确。\Z",
+        )
+        self.append("## 2026-12-09 发布到生产\n\n- 正文")
+        self.assertRegex(
+            self.log.read_text(encoding="utf-8"),
+            r"\n\n## \d{2}:\d{2} 发布到生产\n\n- 正文\Z",
+        )
+        self.append("## 15:00 发布到生产\n\n- 正文")
+        self.assertRegex(
+            self.log.read_text(encoding="utf-8"),
+            r"\n\n## \d{2}:\d{2} 发布到生产\n\n- 正文\Z",
+        )
+        self.append("   \n\n")
+        self.assertRegex(self.log.read_text(encoding="utf-8"), r"\n\n## \d{2}:\d{2}\Z")
 
     def test_existing_workbuddy_log_is_appended_without_rewriting_bytes(self):
         self.memory.mkdir(parents=True)
@@ -293,9 +373,10 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertTrue(log.startswith(existing))
         self.assertNotIn(f"# {date.today()}".encode(), log[len(existing):])
         appended = log[len(existing):].decode()
-        self.assertEqual(
+        self.assertRegex(
             appended,
-            "\n\n旧命令格式依然可用\n\n## 确认接口\n\n- **决定** 沿用旧接口。",
+            r"\A\n\n## \d{2}:\d{2}\n\n旧命令格式依然可用"
+            r"\n\n## \d{2}:\d{2} 确认接口\n\n- \*\*决定\*\* 沿用旧接口。\Z",
         )
 
     def test_daily_preview_keeps_recent_complete_task_sections(self):
