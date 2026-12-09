@@ -53,20 +53,13 @@ Codex 的 Git 项目使用当前工作树根目录。Antigravity 在已挂载项
 
 Codex 可运行 `codex plugin remove project-memory@project-memory` 卸载。Antigravity 可以在 **Customizations → Hooks** 禁用全局组，或在 **Customizations → Installed** 卸载原生插件。已保存的项目 Markdown 保留在工作区。
 
-## 本地记忆不进入 Git
+## 项目记忆的 Git 忽略规则
 
-`.workbuddy/memory/` 只留在本机，包括 `MEMORY.md`、日期日志、`archive/` 和辅助文件。两个客户端仍然在同一个工作区共享这份本地记忆。首次追加会在该目录内写入忽略规则，让普通 `git add .` 跳过整个记忆内容；打开已有记忆的项目时也会补上规则。不会修改项目根的 `.gitignore`。
+本仓库的根 `.gitignore` 已忽略 `.workbuddy/`，包括 `.workbuddy/memory/` 下的长期笔记、日期日志和归档。普通 `git add .` 不会加入这些未跟踪文件。
 
-直接编辑长期笔记或整理归档之前，从对应工作区运行 Hook 给出的 `prepare` 命令。若需要给团队再加一层保护，可以在项目根的 `.gitignore` 加一行 `.workbuddy/memory/`（也覆盖只挂载子目录的情况）。请勿使用 `git add -f` 添加记忆。
+在其他项目中使用插件时，如需仅在本机保留记忆，请在那个项目的根 `.gitignore` 加一行 `.workbuddy/memory/`。插件不会替项目修改记忆的忽略规则，也不会因日志已被 Git 跟踪而停止追加。
 
-如果旧版本的记忆已经被暂存或跟踪，忽略规则不会自动解除跟踪，新版会停止追加并保留本地文件。在记忆所在工作区运行以下命令，先核对列表，再只从 Git 索引移除，不删除磁盘文件：
-
-```sh
-git ls-files -- .workbuddy/memory/
-git rm -r --cached -- .workbuddy/memory/
-```
-
-提交前查看 `git diff --cached --name-status -- .workbuddy/memory/`：旧文件应仅显示删除，不应出现新增或修改。提交这次删除只会停止后续跟踪；此前已经提交或推送的内容仍在 Git 历史里，插件不会改写历史。
+Git 忽略规则只对尚未跟踪的文件生效。旧日志若已被跟踪，依然可能随提交进入仓库。需要停止跟踪时，可在相应工作区运行 `git rm -r --cached -- .workbuddy/memory/` 并提交索引变更；本地文件会保留，已有提交历史不会改变。不要用 `git add -f` 强制添加本地记忆。
 
 ## 执行内容
 

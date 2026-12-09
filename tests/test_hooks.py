@@ -141,8 +141,9 @@ class ProjectMemoryHooks(unittest.TestCase):
             "continue",
         )
 
-    def test_git_does_not_stage_local_memory_in_root_or_mounted_child(self):
+    def test_repo_ignore_rule_keeps_memory_out_of_git(self):
         self.git("init", "-q")
+        (self.workspace / ".gitignore").write_bytes((REPO / ".gitignore").read_bytes())
         self.append("root note")
         self.append("child note", workspace=self.child, cwd=self.child)
         for root in (self.workspace, self.child):
@@ -153,35 +154,23 @@ class ProjectMemoryHooks(unittest.TestCase):
             (archive / "2020-01-01.md").write_text("local archive", encoding="ascii")
         (self.child / "source.txt").write_text("public source", encoding="ascii")
         self.git("add", "--", ".")
-        self.assertEqual(self.git("ls-files", "-z"), b"child/source.txt\0")
+        self.assertEqual(self.git("ls-files", "-z"), b".gitignore\0child/source.txt\0")
 
-    def test_existing_indexed_log_blocks_append_until_untracked(self):
+    def test_tracked_log_still_accepts_new_entries(self):
         self.git("init", "-q")
         self.memory.mkdir(parents=True)
         self.log.write_bytes(b"existing note")
         self.git("add", "--", str(self.log))
-        error = subprocess.run(
-            [sys.executable, str(SCRIPT), "append", "not for Git"],
-            cwd=self.workspace, capture_output=True,
-        )
-        self.assertNotEqual(error.returncode, 0)
-        self.assertEqual(self.log.read_bytes(), b"existing note")
-        (self.memory / "MEMORY.md").write_text("other local note", encoding="ascii")
-        self.git("add", "--", ".")
-        self.assertEqual(self.git("ls-files", "-z"), self.log.relative_to(self.workspace).as_posix().encode() + b"\0")
-        self.assertIn("仅可读取", self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"])
-        self.git("rm", "-r", "--cached", "--", ".workbuddy/memory/")
-        self.assertEqual(self.log.read_bytes(), b"existing note")
-        self.append("local addition")
-        self.git("add", "--", ".")
-        self.assertEqual(self.git("ls-files", "-z"), b"")
-
-    def test_prepare_protects_manual_note_in_pre_git_workspace(self):
-        subprocess.run([sys.executable, str(SCRIPT), "prepare"], cwd=self.workspace, check=True)
-        (self.memory / "MEMORY.md").write_text("local", encoding="utf-8")
-        self.git("init", "-q")
-        self.git("add", "--", ".")
-        self.assertEqual(self.git("ls-files", "-z"), b"")
+        tracked = self.git("ls-files", "--", ".workbuddy/memory/")
+        rule = (REPO / ".gitignore").read_bytes()
+        (self.workspace / ".gitignore").write_bytes(rule)
+        self.codex("SessionStart")
+        self.append("new note")
+        self.assertIn(b"existing note", self.log.read_bytes())
+        self.assertIn(b"new note", self.log.read_bytes())
+        self.assertEqual(self.git("ls-files", "--", ".workbuddy/memory/"), tracked)
+        self.assertEqual((self.workspace / ".gitignore").read_bytes(), rule)
+        self.assertFalse((self.memory / ".gitignore").exists())
 
     def test_antigravity_and_codex_share_memory_in_the_mounted_workspace(self):
         self.memory.mkdir(parents=True)
