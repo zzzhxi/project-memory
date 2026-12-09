@@ -9,8 +9,7 @@
             "command": "python3 \"${PLUGIN_ROOT}/hooks/project_memory.py\"",
             "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand JgAgACgASgBvAGkAbgAtAFAAYQB0AGgAIAAkAGUAbgB2ADoAUABMAFUARwBJAE4AXwBSAE8ATwBUACAAJwBoAG8AbwBrAHMAXAByAHUAbgAtAGgAbwBvAGsALgBjAG0AZAAnACkAOwAgAGUAeABpAHQAIAAkAEwAQQBTAFQARQBYAEkAVABDAE8ARABFAA==",
             "timeout": 10,
-            "statusMessage": "Loading project memory",
-            "additionalContextLimit": 8000
+            "statusMessage": "Loading project memory rules"
           }
         ]
       }

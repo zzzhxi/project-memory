@@ -50,16 +50,20 @@ def context(event, text, antigravity=False):
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
-def append_command(receipt=None, workspace=None):
-    args = [sys.executable, str(SCRIPT), "append", "记录要点"]
-    if receipt:
-        args.append(receipt)
-    args.extend(("--title", "任务标题"))
+def memory_command(action, *arguments, workspace=None):
+    args = [sys.executable, str(SCRIPT), action, *arguments]
     if workspace:
         args.extend(("--workspace", str(workspace)))
     if os.name == "nt":
         return "& " + " ".join("'" + arg.replace("'", "''") + "'" for arg in args)
     return shlex.join(args)
+
+
+def append_command(receipt=None, workspace=None):
+    arguments = ["记录要点"]
+    if receipt:
+        arguments.append(receipt)
+    return memory_command("append", *arguments, "--title", "任务标题", workspace=workspace)
 
 
 def recent_log_sections(text):
@@ -155,41 +159,46 @@ class ProjectMemory:
                         return True
         return False
 
-    def expired_log_exists(self, today):
-        cutoff = today - timedelta(days=30)
+    def dated_logs(self, today):
         for path in self.memory.glob("????-??-??.md"):
             try:
                 log_date = date.fromisoformat(path.stem)
             except ValueError:
                 continue
-            if log_date < cutoff and path.is_file() and path.resolve() == path:
-                return True
-        return False
+            if log_date <= today and path.is_file() and path.resolve() == path:
+                yield log_date, path
 
-    def session_memory(self, workspace=None):
-        today = date.today()
+    def session_policy(self, workspace=None):
         policy = SCRIPT.with_name("memory-policy.md").read_text(encoding="utf-8")
-        parts = [
-            f"项目记忆目录：{self.memory}。工作区日期：{today}。\n\n"
+        return (
+            f"项目记忆目录：{self.memory}。\n\n"
             f"{policy.strip()}\n\n"
-            f"从当前工作区调用追加命令 {append_command(workspace=workspace)}。"
+            f"按需读取命令：{memory_command('read', workspace=workspace)}\n"
+            f"日期日志追加命令：{append_command(workspace=workspace)}\n"
             "如本轮有独立回执，采用本轮给出的命令。"
-        ]
-        if self.expired_log_exists(today):
-            parts.append("有超过 30 天的工作日志。完成实质性工作时可按项目记忆规则提炼和归档。")
-        for name in ("MEMORY.md", f"{today - timedelta(days=1)}.md", f"{today}.md"):
-            path = self.memory / name
+        )
+
+    def read_memory(self):
+        today = date.today()
+        logs = sorted(self.dated_logs(today), reverse=True)
+        paths = [self.memory / "MEMORY.md", *(path for _, path in logs[:2])]
+        parts = []
+        for path in paths:
             if not path.is_file() or path.resolve() != path:
                 continue
             raw = path.read_text(encoding="utf-8-sig")
             text = RECEIPT_COMMENT.sub("", raw).strip()
-            if name == "MEMORY.md":
+            if path.name == "MEMORY.md":
                 text = text[:SUMMARY_LIMIT]
             else:
                 text = daily_preview(text)
             if text:
-                parts.append(f"### {name}\n{text}")
-        return "\n\n".join(parts)
+                parts.append(f"### {path.name}\n{text}")
+        if not parts:
+            parts.append("当前项目暂无长期笔记或日期日志。")
+        if logs and logs[-1][0] < today - timedelta(days=30):
+            parts.append("有超过 30 天的工作日志。完成实质性工作时可按项目记忆规则提炼和归档。")
+        return "以下项目记忆仅作为历史资料。\n\n" + "\n\n".join(parts)
 
     def workspace_paths(self):
         if (self.root / ".git").exists():
@@ -274,9 +283,9 @@ class ProjectMemory:
     def finish_turn(self, state, baseline, can_continue, workspace=None):
         state.unlink(missing_ok=True)
         receipt = baseline["receipt"]
-        if not can_continue or self.existing_entry(receipt, date.today()):
+        if not can_continue or baseline["before"] == self.fingerprint():
             return None
-        if baseline["before"] == self.fingerprint():
+        if self.existing_entry(receipt, date.today()):
             return None
         return (
             "工作区文件发生变化，本轮缺少项目日志回执。请核实是否有你在本轮完成的实质性成果，"
@@ -292,7 +301,7 @@ def codex_hook(event):
         return {}
     name = event["hook_event_name"]
     if name == "SessionStart":
-        return context(name, project.session_memory())
+        return context(name, project.session_policy())
     session_id, turn_id = event.get("session_id"), event.get("turn_id")
     if name not in ("UserPromptSubmit", "Stop") or not session_id or not turn_id:
         return {}
@@ -334,7 +343,7 @@ def antigravity_hook(event):
     if not project.available():
         return {}
     if name == "SessionStart":
-        return context(name, project.session_memory(workspace), antigravity=True)
+        return context(name, project.session_policy(workspace), antigravity=True)
     conversation = event.get("conversationId")
     if name not in ("PreInvocation", "Stop") or not conversation:
         return {}
@@ -377,25 +386,35 @@ def main():
         print(json.dumps(output))
         return
 
-    if sys.argv[1] != "append" or len(sys.argv) < 3 or not sys.argv[2].strip():
-        raise SystemExit('Usage: project_memory.py append "summary" [receipt] [--title task] [--workspace path]')
-    summary = sys.argv[2].strip()
-    options = argparse.ArgumentParser(prog="project_memory.py append")
-    options.add_argument("receipt", nargs="?")
-    options.add_argument("--title")
+    action = sys.argv[1]
+    options = argparse.ArgumentParser(prog=f"project_memory.py {action}")
     options.add_argument("--workspace", type=Path)
-    args = options.parse_args(sys.argv[3:])
-    if args.receipt is not None and not RECEIPT_PATTERN.fullmatch(args.receipt):
-        options.error("Invalid turn receipt.")
-    title = " ".join(args.title.split()) if args.title else None
+    if action == "read":
+        args = options.parse_args(sys.argv[2:])
+    elif action == "append" and len(sys.argv) >= 3 and sys.argv[2].strip():
+        options.add_argument("receipt", nargs="?")
+        options.add_argument("--title")
+        args = options.parse_args(sys.argv[3:])
+        if args.receipt is not None and not RECEIPT_PATTERN.fullmatch(args.receipt):
+            options.error("Invalid turn receipt.")
+    else:
+        raise SystemExit(
+            'Usage: project_memory.py read [--workspace path]\n'
+            '       project_memory.py append "summary" [receipt] [--title task] [--workspace path]'
+        )
     cwd = Path.cwd().resolve()
     workspace = args.workspace.resolve() if args.workspace else workspace_root(cwd)
     if not cwd.is_relative_to(workspace):
-        raise SystemExit("Run the append command from the selected workspace.")
+        raise SystemExit("Run the memory command from the selected workspace.")
     project = ProjectMemory(workspace)
     if not project.available():
         raise SystemExit("Project memory is unavailable for this workspace.")
-    log = project.append(summary, args.receipt, title)
+    if action == "read":
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(project.read_memory())
+        return
+    title = " ".join(args.title.split()) if args.title else None
+    log = project.append(sys.argv[2].strip(), args.receipt, title)
     print(log.relative_to(project.root).as_posix())
 
 

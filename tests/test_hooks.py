@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 
@@ -65,21 +65,65 @@ class ProjectMemoryHooks(unittest.TestCase):
             args.extend(("--workspace", str(workspace)))
         return subprocess.run(args, cwd=cwd or self.workspace, capture_output=True, check=True)
 
+    def read(self, workspace=None, cwd=None):
+        args = [sys.executable, str(SCRIPT), "read"]
+        if workspace:
+            args.extend(("--workspace", str(workspace)))
+        process = subprocess.run(
+            args, cwd=cwd or self.workspace, capture_output=True, encoding="utf-8", check=True,
+        )
+        return process.stdout.removesuffix("\n")
+
     def test_antigravity_and_codex_share_memory_in_the_mounted_workspace(self):
         self.memory.mkdir(parents=True)
         (self.memory / "MEMORY.md").write_text("共享长期约定", encoding="utf-8")
         self.append("- Codex 写入的结果")
-        response = self.antigravity("SessionStart")
-        text = response["injectSteps"][0]["systemMessage"]["systemMessage"]
+        antigravity_policy = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
+        codex_policy = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        for policy in (antigravity_policy, codex_policy):
+            self.assertIn("按需读取命令", policy)
+            self.assertNotIn("共享长期约定", policy)
+            self.assertNotIn("Codex 写入的结果", policy)
+        self.assertIn("--workspace", antigravity_policy)
+        text = self.read(workspace=self.workspace, cwd=self.child)
         self.assertIn("共享长期约定", text)
         self.assertIn("Codex 写入的结果", text)
         self.assertFalse((self.child / ".workbuddy").exists())
 
         self.append("Antigravity 写入的结果", workspace=self.workspace, cwd=self.child)
-        loaded = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        loaded = self.read()
+        self.assertIn("Codex 写入的结果", loaded)
         self.assertIn("Antigravity 写入的结果", loaded)
         self.assertEqual(self.antigravity("SessionStart", cwd="", workspacePaths=[]), {})
         self.assertEqual(self.antigravity("SessionStart", cwd=str(self.root)), {})
+
+    def test_read_selects_recent_dated_logs_across_gaps_and_reports_expired_logs(self):
+        self.memory.mkdir(parents=True)
+        summary = self.memory / "MEMORY.md"
+        summary.write_text("长" * 3000 + "上限以外", encoding="utf-8")
+        today = date.today()
+        for days, content in ((4, "最近任务"), (12, "上一个任务"), (31, "旧任务正文"), (-1, "未来日期")):
+            (self.memory / f"{today - timedelta(days=days)}.md").write_text(content, encoding="utf-8")
+        archive = self.memory / "archive"
+        archive.mkdir()
+        (archive / f"{today}.md").write_text("归档正文", encoding="utf-8")
+        (self.memory / "2026-99-01.md").write_text("无效日期", encoding="utf-8")
+
+        text = self.read()
+        self.assertLess(text.index("### MEMORY.md"), text.index("最近任务"))
+        self.assertLess(text.index("最近任务"), text.index("上一个任务"))
+        self.assertIn("有超过 30 天的工作日志", text)
+        for excluded in ("旧任务正文", "未来日期", "归档正文", "无效日期", "上限以外"):
+            self.assertNotIn(excluded, text)
+
+        summary.write_text("手动更新后的约定", encoding="utf-8")
+        self.assertIn("手动更新后的约定", self.read())
+
+    def test_empty_memory_read_and_session_start_do_not_create_notes(self):
+        self.codex("SessionStart")
+        self.antigravity("SessionStart")
+        self.assertIn("暂无长期笔记或日期日志", self.read())
+        self.assertFalse(self.memory.exists())
 
     def test_antigravity_stop_continues_once_and_preserves_existing_entries(self):
         self.append("已有记录")
@@ -101,7 +145,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         log = self.log.read_text(encoding="utf-8")
         self.assertIn("已有记录", log)
         self.assertEqual(log.count("补记"), 1)
-        self.assertNotIn(receipt, str(self.antigravity("SessionStart")))
+        self.assertNotIn(receipt, self.read(self.workspace, self.child))
 
     def test_antigravity_allows_read_only_logged_and_cancelled_turns(self):
         self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1)
@@ -163,7 +207,7 @@ class ProjectMemoryHooks(unittest.TestCase):
             "\n## 核对输出\n\n- 验证：通过\n- 后续：补文档\n",
             encoding="utf-8",
         )
-        text = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        text = self.read()
         excerpt = text.split(f"### {self.log.name}\n", 1)[1]
         self.assertLessEqual(len(excerpt), 1500)
         self.assertNotIn("较早任务", excerpt)
@@ -179,7 +223,7 @@ class ProjectMemoryHooks(unittest.TestCase):
             "\n### 验证结果\n\n- 数据总量核对通过\n",
             encoding="utf-8",
         )
-        context = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
+        context = self.read(self.workspace, self.child)
         excerpt = context.split(f"### {self.log.name}\n", 1)[1]
         self.assertLessEqual(len(excerpt), 1500)
         self.assertIn("## 批量校验\n[本任务部分内容省略]", excerpt)
