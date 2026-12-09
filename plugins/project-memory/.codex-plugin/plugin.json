@@ -1,0 +1,11 @@
+{
+  "name": "project-memory",
+  "version": "0.1.0",
+  "description": "Keeps Markdown memory in each local Codex workspace and checks completed turns for missing work logs.",
+  "repository": "https://github.com/zzzhxi/codex-project-memory",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "Project Memory",
+    "shortDescription": "Local, workspace-scoped project memory and work logs."
+  }
+}
