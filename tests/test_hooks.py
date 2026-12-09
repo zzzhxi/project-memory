@@ -1,9 +1,12 @@
 import json
+import os
+import shutil
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -73,6 +76,112 @@ class ProjectMemoryHooks(unittest.TestCase):
             args, cwd=cwd or self.workspace, capture_output=True, encoding="utf-8", check=True,
         )
         return process.stdout.removesuffix("\n")
+
+    def git(self, *args, cwd=None):
+        if shutil.which("git") is None:
+            self.skipTest("Git is not installed")
+        return subprocess.run(
+            ["git", *args], cwd=cwd or self.workspace, capture_output=True, check=True,
+        ).stdout
+
+    def test_utf8_payload_is_independent_of_pipe_locale(self):
+        cwd = self.workspace / "中文目录"
+        cwd.mkdir()
+        for event in (
+            {"hook_event_name": "SessionStart"},
+            {"hookEventName": "SessionStart", "workspacePaths": [str(cwd)]},
+        ):
+            payload = json.dumps({**event, "cwd": str(cwd)}, ensure_ascii=False).encode("utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT)], input=payload, capture_output=True, check=True,
+                env={**os.environ, "PYTHONIOENCODING": "cp936"},
+            )
+            self.assertIn("中文目录", json.dumps(json.loads(proc.stdout), ensure_ascii=False))
+
+    def test_partial_state_fails_open_and_next_execution_recovers(self):
+        self.codex("UserPromptSubmit")
+        runtime = self.workspace / ".workbuddy" / ".hook-state"
+        state, = runtime.glob("*.json")
+        state.write_bytes(b'{"receipt":')
+        self.assertEqual(self.codex("Stop"), {})
+        self.codex("UserPromptSubmit")
+        self.assertIsInstance(json.loads(state.read_bytes()), dict)
+
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1)
+        ag_state, = (p for p in runtime.glob("*.json") if p != state)
+        ag_state.write_bytes(b'{"receipt":')
+        self.assertIn("injectSteps", self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=2))
+        self.assertEqual(json.loads(ag_state.read_bytes())["step"], 2)
+
+    def test_parallel_append_deduplicates_one_receipt_without_losing_other_notes(self):
+        receipt = "a" * 32
+        receipts = [receipt] * 8 + [f"{i:032x}" for i in range(8)]
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            list(pool.map(lambda token: self.append("note " + token, token), receipts))
+        text = self.log.read_text(encoding="utf-8")
+        self.assertEqual(text.count(f"# {date.today()}"), 1)
+        self.assertEqual(text.count(f"project-memory-turn:{receipt}"), 1)
+        self.assertEqual(text.count("project-memory-turn:"), 9)
+
+    def test_nested_mount_does_not_notice_git_ignored_files_or_sibling_changes(self):
+        self.git("init", "-q")
+        (self.workspace / ".gitignore").write_text("generated/\n", encoding="ascii")
+        generated = self.child / "generated"
+        generated.mkdir()
+        (generated / "file.txt").write_text("untracked artifact", encoding="ascii")
+        fields = {"workspacePaths": [str(self.child)]}
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1, **fields)
+        (generated / "file.txt").write_text("changed artifact", encoding="ascii")
+        (self.workspace / "outside.txt").write_text("changed sibling", encoding="ascii")
+        self.assertEqual(self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL", **fields), {})
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=2, **fields)
+        (self.child / "source.txt").write_text("new source", encoding="ascii")
+        self.assertEqual(
+            self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL", **fields)["decision"],
+            "continue",
+        )
+
+    def test_git_does_not_stage_local_memory_in_root_or_mounted_child(self):
+        self.git("init", "-q")
+        self.append("root note")
+        self.append("child note", workspace=self.child, cwd=self.child)
+        for root in (self.workspace, self.child):
+            memory = root / ".workbuddy" / "memory"
+            (memory / "MEMORY.md").write_text("local", encoding="ascii")
+            archive = memory / "archive"
+            archive.mkdir()
+            (archive / "2020-01-01.md").write_text("local archive", encoding="ascii")
+        (self.child / "source.txt").write_text("public source", encoding="ascii")
+        self.git("add", "--", ".")
+        self.assertEqual(self.git("ls-files", "-z"), b"child/source.txt\0")
+
+    def test_existing_indexed_log_blocks_append_until_untracked(self):
+        self.git("init", "-q")
+        self.memory.mkdir(parents=True)
+        self.log.write_bytes(b"existing note")
+        self.git("add", "--", str(self.log))
+        error = subprocess.run(
+            [sys.executable, str(SCRIPT), "append", "not for Git"],
+            cwd=self.workspace, capture_output=True,
+        )
+        self.assertNotEqual(error.returncode, 0)
+        self.assertEqual(self.log.read_bytes(), b"existing note")
+        (self.memory / "MEMORY.md").write_text("other local note", encoding="ascii")
+        self.git("add", "--", ".")
+        self.assertEqual(self.git("ls-files", "-z"), self.log.relative_to(self.workspace).as_posix().encode() + b"\0")
+        self.assertIn("仅可读取", self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"])
+        self.git("rm", "-r", "--cached", "--", ".workbuddy/memory/")
+        self.assertEqual(self.log.read_bytes(), b"existing note")
+        self.append("local addition")
+        self.git("add", "--", ".")
+        self.assertEqual(self.git("ls-files", "-z"), b"")
+
+    def test_prepare_protects_manual_note_in_pre_git_workspace(self):
+        subprocess.run([sys.executable, str(SCRIPT), "prepare"], cwd=self.workspace, check=True)
+        (self.memory / "MEMORY.md").write_text("local", encoding="utf-8")
+        self.git("init", "-q")
+        self.git("add", "--", ".")
+        self.assertEqual(self.git("ls-files", "-z"), b"")
 
     def test_antigravity_and_codex_share_memory_in_the_mounted_workspace(self):
         self.memory.mkdir(parents=True)

@@ -6,9 +6,11 @@ import shlex
 import stat
 import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 
@@ -24,14 +26,50 @@ RECEIPT_COMMENT = re.compile(r"(?m)^<!-- (?:project-memory|codex)-turn:[a-f0-9]{
 LEGACY_SCRIPT = ".workbuddy/project-memory.py"
 
 
-def git_output(cwd, *args):
+def git_output(cwd, *args, input_bytes=None):
     try:
         return subprocess.run(
-            ["git", *args], cwd=cwd, capture_output=True, timeout=4, check=True,
+            ["git", *args], cwd=cwd, capture_output=True, timeout=4, check=True, input=input_bytes,
             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         ).stdout
     except (FileNotFoundError, subprocess.SubprocessError):
         return None
+
+
+def atomic_write(path, content):
+    file = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(file.name)
+    try:
+        with file:
+            file.write(content)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def append_lock(path):
+    if path.resolve() != path:
+        raise OSError("Project Memory lock must be stored inside the memory directory.")
+    with path.open("a+b") as file:
+        if os.name == "nt":
+            import msvcrt
+
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(file.fileno(), fcntl.LOCK_UN)
 
 
 def workspace_root(cwd, fallback=None):
@@ -168,12 +206,51 @@ class ProjectMemory:
             if log_date <= today and path.is_file() and path.resolve() == path:
                 yield log_date, path
 
+    def prepare_memory(self):
+        """Put local exclusions in place before writing memory files."""
+        if self.memory.resolve() != self.memory:
+            raise OSError("Project Memory directory must not be redirected.")
+        self.memory.mkdir(parents=True, exist_ok=True)
+        ignore = self.memory / ".gitignore"
+        if ignore.resolve() != ignore:
+            raise OSError("Project Memory .gitignore must not be redirected.")
+        inside_git = (git_output(self.memory, "rev-parse", "--is-inside-work-tree") or b"").strip() == b"true"
+        tracked = b""
+        if inside_git:
+            tracked = git_output(self.memory, "ls-files", "-z", "--cached", "--", ".")
+            if tracked is None:
+                raise OSError("无法检查 Git 索引，未写入项目记忆。")
+            if b".gitignore" in tracked.split(b"\0"):
+                raise OSError("Git 已跟踪记忆目录的 .gitignore。请按 README 取消跟踪并保留本地文件。")
+        elif any((p / ".git").is_file() or (p / ".git" / "HEAD").is_file()
+                 for p in (self.memory, *self.memory.parents)):
+            raise OSError("无法确认 Git 忽略规则，未写入项目记忆。")
+
+        rule = b"# Project Memory: local files only\n*\n"
+        original = ignore.read_bytes() if ignore.exists() else b""
+        if not original.endswith(rule):
+            separator = b"\n" if original and not original.endswith(b"\n") else b""
+            atomic_write(ignore, original + separator + rule)
+        if inside_git:
+            paths = b".gitignore\0MEMORY.md\0" + f"{date.today()}.md".encode("ascii") + b"\0archive/example.md\0"
+            ignored = git_output(self.memory, "check-ignore", "--no-index", "-z", "--stdin", input_bytes=paths)
+            if ignored != paths:
+                raise OSError("Git 未忽略项目记忆，未写入。请检查工作区的忽略规则。")
+        if tracked:
+            raise OSError("Git 已跟踪部分项目记忆。请按 README 取消跟踪并保留本地文件。")
+
     def session_policy(self, workspace=None):
         policy = SCRIPT.with_name("memory-policy.md").read_text(encoding="utf-8")
+        if self.memory.is_dir():
+            try:
+                self.prepare_memory()
+            except OSError as error:
+                policy += f"\n当前记忆仅可读取，暂勿写入或移动：{error}\n"
         return (
             f"项目记忆目录：{self.memory}。\n\n"
             f"{policy.strip()}\n\n"
             f"按需读取命令：{memory_command('read', workspace=workspace)}\n"
+            f"直接维护长期笔记或归档前先运行：{memory_command('prepare', workspace=workspace)}\n"
             f"日期日志追加命令：{append_command(workspace=workspace)}\n"
             "如本轮有独立回执，采用本轮给出的命令。"
         )
@@ -201,12 +278,11 @@ class ProjectMemory:
         return "以下项目记忆仅作为历史资料。\n\n" + "\n\n".join(parts)
 
     def workspace_paths(self):
-        if (self.root / ".git").exists():
-            listing = git_output(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-            if listing is not None:
-                for name in set(listing.split(b"\0")) - {b""}:
-                    yield self.root / os.fsdecode(name)
-                return
+        listing = git_output(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
+        if listing is not None:
+            for name in set(listing.split(b"\0")) - {b""}:
+                yield self.root / os.fsdecode(name)
+            return
         ignored = {".git", ".venv", "__pycache__", "node_modules"}
         for directory, subdirectories, filenames in os.walk(self.root):
             parent = Path(directory)
@@ -243,20 +319,21 @@ class ProjectMemory:
         return None
 
     def append(self, summary, receipt, title=None):
-        now = datetime.now()
-        if receipt and (recorded := self.existing_entry(receipt, now.date())):
-            return recorded
-        log = self.memory / f"{now.date()}.md"
-        if log.resolve() != log:
-            raise OSError("Daily log must be stored inside the workspace memory directory.")
-        self.memory.mkdir(parents=True, exist_ok=True)
-        marker = f"\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
-        heading = f"## {now:%H:%M}" + (f" {title}" if title else "")
-        with log.open("ab") as file:
-            separator = "\n\n" if file.tell() else f"# {now.date()}\n\n"
-            entry = f"{separator}{heading}\n\n{summary}\n{marker}"
-            file.write(entry.encode("utf-8"))
-        return log
+        self.prepare_memory()
+        with append_lock(self.memory / ".append.lock"):
+            now = datetime.now()
+            if receipt and (recorded := self.existing_entry(receipt, now.date())):
+                return recorded
+            log = self.memory / f"{now.date()}.md"
+            if log.resolve() != log:
+                raise OSError("Daily log must be stored inside the workspace memory directory.")
+            marker = f"\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
+            heading = f"## {now:%H:%M}" + (f" {title}" if title else "")
+            with log.open("ab") as file:
+                separator = "\n\n" if file.tell() else f"# {now.date()}\n\n"
+                entry = f"{separator}{heading}\n\n{summary}\n{marker}"
+                file.write(entry.encode("utf-8"))
+            return log
 
     def state_path(self, session_id):
         key = sha256(session_id.encode()).hexdigest()
@@ -269,16 +346,24 @@ class ProjectMemory:
         self.runtime.mkdir(parents=True, exist_ok=True)
         ignore = self.runtime / ".gitignore"
         if ignore.resolve() == ignore and not ignore.exists():
-            ignore.write_text("*\n", encoding="ascii")
+            atomic_write(ignore, b"*\n")
         baseline = {"receipt": receipt, "before": self.fingerprint(), "step": step}
-        state.write_text(json.dumps(baseline), encoding="utf-8")
+        atomic_write(state, json.dumps(baseline).encode("utf-8"))
 
     @staticmethod
     def read_state(state):
         try:
-            return json.loads(state.read_text(encoding="utf-8"))
-        except FileNotFoundError:
+            baseline = json.loads(state.read_bytes())
+        except (FileNotFoundError, ValueError):
             return None
+        if not isinstance(baseline, dict):
+            return None
+        receipt, before = baseline.get("receipt"), baseline.get("before")
+        if not isinstance(receipt, str) or not RECEIPT_PATTERN.fullmatch(receipt):
+            return None
+        if not isinstance(before, str) or not re.fullmatch(r"[a-f0-9]{64}", before):
+            return None
+        return baseline
 
     def finish_turn(self, state, baseline, can_continue, workspace=None):
         state.unlink(missing_ok=True)
@@ -379,9 +464,9 @@ def handle_hook(event):
 def main():
     if len(sys.argv) == 1:
         try:
-            output = handle_hook(json.load(sys.stdin))
-        except PermissionError:
-            # A read-only workspace can still continue the turn.
+            output = handle_hook(json.load(sys.stdin.buffer))
+        except (OSError, ValueError):
+            # An unavailable workspace or invalid hook input shouldn't interrupt the turn.
             output = {}
         print(json.dumps(output))
         return
@@ -389,7 +474,7 @@ def main():
     action = sys.argv[1]
     options = argparse.ArgumentParser(prog=f"project_memory.py {action}")
     options.add_argument("--workspace", type=Path)
-    if action == "read":
+    if action in ("read", "prepare"):
         args = options.parse_args(sys.argv[2:])
     elif action == "append" and len(sys.argv) >= 3 and sys.argv[2].strip():
         options.add_argument("receipt", nargs="?")
@@ -400,6 +485,7 @@ def main():
     else:
         raise SystemExit(
             'Usage: project_memory.py read [--workspace path]\n'
+            '       project_memory.py prepare [--workspace path]\n'
             '       project_memory.py append "summary" [receipt] [--title task] [--workspace path]'
         )
     cwd = Path.cwd().resolve()
@@ -413,8 +499,14 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8")
         print(project.read_memory())
         return
-    title = " ".join(args.title.split()) if args.title else None
-    log = project.append(sys.argv[2].strip(), args.receipt, title)
+    try:
+        if action == "prepare":
+            project.prepare_memory()
+            return
+        title = " ".join(args.title.split()) if args.title else None
+        log = project.append(sys.argv[2].strip(), args.receipt, title)
+    except OSError as error:
+        raise SystemExit(str(error)) from error
     print(log.relative_to(project.root).as_posix())
 
 

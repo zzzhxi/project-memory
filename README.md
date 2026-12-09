@@ -53,6 +53,21 @@ Codex 的 Git 项目使用当前工作树根目录。Antigravity 在已挂载项
 
 Codex 可运行 `codex plugin remove project-memory@project-memory` 卸载。Antigravity 可以在 **Customizations → Hooks** 禁用全局组，或在 **Customizations → Installed** 卸载原生插件。已保存的项目 Markdown 保留在工作区。
 
+## 本地记忆不进入 Git
+
+`.workbuddy/memory/` 只留在本机，包括 `MEMORY.md`、日期日志、`archive/` 和辅助文件。两个客户端仍然在同一个工作区共享这份本地记忆。首次追加会在该目录内写入忽略规则，让普通 `git add .` 跳过整个记忆内容；打开已有记忆的项目时也会补上规则。不会修改项目根的 `.gitignore`。
+
+直接编辑长期笔记或整理归档之前，从对应工作区运行 Hook 给出的 `prepare` 命令。若需要给团队再加一层保护，可以在项目根的 `.gitignore` 加一行 `.workbuddy/memory/`（也覆盖只挂载子目录的情况）。请勿使用 `git add -f` 添加记忆。
+
+如果旧版本的记忆已经被暂存或跟踪，忽略规则不会自动解除跟踪，新版会停止追加并保留本地文件。在记忆所在工作区运行以下命令，先核对列表，再只从 Git 索引移除，不删除磁盘文件：
+
+```sh
+git ls-files -- .workbuddy/memory/
+git rm -r --cached -- .workbuddy/memory/
+```
+
+提交前查看 `git diff --cached --name-status -- .workbuddy/memory/`：旧文件应仅显示删除，不应出现新增或修改。提交这次删除只会停止后续跟踪；此前已经提交或推送的内容仍在 Git 历史里，插件不会改写历史。
+
 ## 执行内容
 
 两个客户端的 Hook 都调用同一个 `project_memory.py`，只访问选定工作区的记忆文件和辅助状态，用文件元数据判断项目是否发生变化。Windows 安装程序使用 PowerShell 的编码命令处理带空格的启动路径。Codex 包内的命令调用 `hooks/run-hook.cmd`，Antigravity 全局配置使用安装时的 Python 解释器和脚本绝对路径。
