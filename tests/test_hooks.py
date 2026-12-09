@@ -147,6 +147,15 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.append("note")
         self.assertEqual(self.codex("Stop"), {})
 
+    def test_explicit_workspace_wins_over_nested_directory(self):
+        self.git("init", "-q")
+        nested = subprocess.run(
+            [sys.executable, str(SCRIPT), "read", "--workspace", str(self.workspace)],
+            cwd=self.child, capture_output=True, encoding="utf-8", check=True,
+        )
+        self.assertIn("暂无长期笔记或日期日志", nested.stdout)
+        self.assertFalse((self.child / ".workbuddy").exists())
+
     def test_fingerprint_detects_nested_change_without_git(self):
         (self.child / "src").mkdir()
         target = self.child / "src" / "a.js"

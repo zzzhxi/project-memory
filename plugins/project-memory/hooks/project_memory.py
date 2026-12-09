@@ -30,14 +30,10 @@ RECEIPT_COMMENT = re.compile(r"(?m)^<!-- (?:project-memory|codex)-turn:[a-f0-9]{
 LEGACY_SCRIPT = ".workbuddy/project-memory.py"
 
 
-def git_output(cwd, *args, trust=False):
-    command = ["git"]
-    if trust:
-        command.extend(("-c", f"safe.directory={Path(cwd).as_posix()}"))
-    command.extend(args)
+def git_output(cwd, *args):
     try:
         return subprocess.run(
-            command, cwd=cwd, capture_output=True, timeout=4, check=True,
+            ["git", *args], cwd=cwd, capture_output=True, timeout=4, check=True,
             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         ).stdout
     except (FileNotFoundError, subprocess.SubprocessError):
@@ -83,8 +79,6 @@ def append_lock(path):
 def workspace_root(cwd, fallback=None):
     cwd = Path(cwd).resolve()
     top = git_output(cwd, "rev-parse", "--show-toplevel")
-    if top is None:
-        top = git_output(cwd, "rev-parse", "--show-toplevel", trust=True)
     if top:
         root = Path(os.fsdecode(top.rstrip(b"\r\n"))).resolve()
         if cwd.is_relative_to(root):
@@ -297,9 +291,7 @@ class ProjectMemory:
                     yield relative, path, entry.stat(follow_symlinks=False)
 
     def fingerprint(self):
-        listing = git_output(
-            self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", trust=True,
-        )
+        listing = git_output(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
         if listing is not None:
             candidates = (
                 (os.fsdecode(name).replace(os.sep, "/"), self.root / os.fsdecode(name), None)
