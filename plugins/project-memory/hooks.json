@@ -1,0 +1,13 @@
+{
+  "project-memory": {
+    "SessionStart": [
+      { "type": "command", "command": "python ./hooks/project_memory.py", "timeout": 10 }
+    ],
+    "PreInvocation": [
+      { "type": "command", "command": "python ./hooks/project_memory.py", "timeout": 15 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "python ./hooks/project_memory.py", "timeout": 15 }
+    ]
+  }
+}

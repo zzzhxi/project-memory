@@ -1,7 +1,7 @@
 {
-  "name": "codex-project-memory",
+  "name": "project-memory",
   "interface": {
-    "displayName": "Codex Project Memory"
+    "displayName": "Project Memory"
   },
   "plugins": [
     {

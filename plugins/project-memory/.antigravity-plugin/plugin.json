@@ -1,0 +1,7 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "project-memory",
+  "displayName": "Project Memory",
+  "version": "0.2.0",
+  "description": "Reads and appends shared Markdown project memory in each mounted Antigravity workspace."
+}

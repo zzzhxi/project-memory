@@ -8,13 +8,14 @@ import sys
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from uuid import uuid4
 
 
 SCRIPT = Path(__file__).resolve()
 SUMMARY_LIMIT = 3000
 DAILY_CONTEXT_LIMIT = 1500
 RECEIPT_PATTERN = re.compile(r"[a-f0-9]{32}")
-RECEIPT_COMMENT = re.compile(r"(?m)^<!-- codex-turn:[a-f0-9]{32} -->\s*$")
+RECEIPT_COMMENT = re.compile(r"(?m)^<!-- (?:project-memory|codex)-turn:[a-f0-9]{32} -->\s*$")
 LEGACY_SCRIPT = ".workbuddy/project-memory.py"
 
 
@@ -28,24 +29,28 @@ def git_output(cwd, *args):
         return None
 
 
-def workspace_root(cwd):
+def workspace_root(cwd, fallback=None):
     cwd = Path(cwd).resolve()
     top = git_output(cwd, "rev-parse", "--show-toplevel")
     if top:
         root = Path(os.fsdecode(top.rstrip(b"\r\n"))).resolve()
         if cwd.is_relative_to(root):
             return root
-    return cwd
+    return fallback or cwd
 
 
-def context(event, text):
+def context(event, text, antigravity=False):
+    if antigravity:
+        return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
-def append_command(receipt=None):
+def append_command(receipt=None, workspace=None):
     args = [sys.executable, str(SCRIPT), "append", "摘要"]
     if receipt:
         args.append(receipt)
+    if workspace:
+        args.extend(("--workspace", str(workspace)))
     if os.name == "nt":
         return "& " + " ".join("'" + arg.replace("'", "''") + "'" for arg in args)
     return shlex.join(args)
@@ -94,13 +99,14 @@ class ProjectMemory:
                 return True
         return False
 
-    def session_context(self):
+    def session_memory(self, workspace=None):
         today = date.today()
         policy = SCRIPT.with_name("memory-policy.md").read_text(encoding="utf-8")
         parts = [
             f"项目记忆目录：{self.memory}。工作区日期：{today}。\n\n"
             f"{policy.strip()}\n\n"
-            f"从当前工作区调用追加命令 {append_command()}。如本轮有独立回执，采用本轮给出的命令。"
+            f"从当前工作区调用追加命令 {append_command(workspace=workspace)}。"
+            "如本轮有独立回执，采用本轮给出的命令。"
         ]
         if self.expired_log_exists(today):
             parts.append("有超过 30 天的工作日志。完成实质性工作时可按项目记忆规则提炼和归档。")
@@ -116,7 +122,7 @@ class ProjectMemory:
                 text = "[当日日志尾部]\n" + text[-DAILY_CONTEXT_LIMIT:]
             if text:
                 parts.append(f"### {name}\n{text}")
-        return context("SessionStart", "\n\n".join(parts))
+        return "\n\n".join(parts)
 
     def workspace_paths(self):
         if (self.root / ".git").exists():
@@ -151,11 +157,13 @@ class ProjectMemory:
         return digest.hexdigest()
 
     def existing_entry(self, receipt, today):
-        marker = f"\n<!-- codex-turn:{receipt} -->".encode("ascii")
         for day in (today, today - timedelta(days=1)):
             log = self.memory / f"{day}.md"
-            if log.is_file() and log.resolve() == log and marker in log.read_bytes():
-                return log
+            if log.is_file() and log.resolve() == log:
+                content = log.read_bytes()
+                for label in ("project-memory", "codex"):
+                    if f"\n<!-- {label}-turn:{receipt} -->".encode("ascii") in content:
+                        return log
         return None
 
     def append(self, summary, receipt):
@@ -166,62 +174,128 @@ class ProjectMemory:
         if log.resolve() != log:
             raise OSError("Daily log must be stored inside the workspace memory directory.")
         self.memory.mkdir(parents=True, exist_ok=True)
-        marker = f"\n<!-- codex-turn:{receipt} -->\n" if receipt else ""
+        marker = f"\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
         with log.open("ab") as file:
             separator = "\n\n" if file.tell() else ""
             entry = f"{separator}## {now:%H:%M}\n\n{summary}\n{marker}"
             file.write(entry.encode("utf-8"))
         return log
 
-    def turn_hook(self, event):
-        name = event["hook_event_name"]
-        session_id, turn_id = event.get("session_id"), event.get("turn_id")
-        if not session_id or not turn_id or self.runtime.resolve() != self.runtime:
-            return {}
+    def state_path(self, session_id):
         key = sha256(session_id.encode()).hexdigest()
-        receipt = sha256(f"{session_id}\0{turn_id}".encode()).hexdigest()[:32]
         state = self.runtime / f"{key}.json"
-        if state.resolve() != state:
-            return {}
-        if name == "UserPromptSubmit":
-            self.runtime.mkdir(parents=True, exist_ok=True)
-            ignore = self.runtime / ".gitignore"
-            if ignore.resolve() == ignore and not ignore.exists():
-                ignore.write_text("*\n", encoding="ascii")
-            state.write_text(json.dumps({"receipt": receipt, "before": self.fingerprint()}), encoding="utf-8")
-            return context(name, f"本轮有实质性成果时，在交付前从当前工作区运行 {append_command(receipt)}。")
+        if state.resolve() == state:
+            return state
+        return None
 
+    def start_turn(self, state, receipt, step=None):
+        self.runtime.mkdir(parents=True, exist_ok=True)
+        ignore = self.runtime / ".gitignore"
+        if ignore.resolve() == ignore and not ignore.exists():
+            ignore.write_text("*\n", encoding="ascii")
+        baseline = {"receipt": receipt, "before": self.fingerprint(), "step": step}
+        state.write_text(json.dumps(baseline), encoding="utf-8")
+
+    @staticmethod
+    def read_state(state):
         try:
-            baseline = json.loads(state.read_text(encoding="utf-8"))
+            return json.loads(state.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return {}
-        if baseline["receipt"] != receipt:
-            return {}
+            return None
+
+    def finish_turn(self, state, baseline, can_continue, workspace=None):
         state.unlink(missing_ok=True)
-        if event.get("stop_hook_active") or self.existing_entry(receipt, date.today()):
-            return {}
+        receipt = baseline["receipt"]
+        if not can_continue or self.existing_entry(receipt, date.today()):
+            return None
         if baseline["before"] == self.fingerprint():
-            return {}
-        return {
-            "decision": "block",
-            "reason": (
-                "工作区文件发生变化，本轮缺少项目日志回执。请核实是否有你在本轮完成的实质性成果，"
-                "并遵守用户对记忆的指示。确需补记时，"
-                f"从当前工作区运行 {append_command(receipt)} 追加一次简短摘要，然后交付。"
-                "如果变化来自其他会话、只属于临时产物或已有本轮记录，直接完成答复。"
-            ),
-        }
+            return None
+        return (
+            "工作区文件发生变化，本轮缺少项目日志回执。请核实是否有你在本轮完成的实质性成果，"
+            "并遵守用户对记忆的指示。确需补记时，"
+            f"从当前工作区运行 {append_command(receipt, workspace)} 追加一次简短摘要，然后交付。"
+            "如果变化来自其他会话、只属于临时产物或已有本轮记录，直接完成答复。"
+        )
 
 
-def handle_hook(event):
+def codex_hook(event):
     project = ProjectMemory(workspace_root(event["cwd"]))
     if not project.available() or project.uses_legacy_hooks():
         return {}
     name = event["hook_event_name"]
     if name == "SessionStart":
-        return project.session_context()
-    if name in ("UserPromptSubmit", "Stop"):
-        return project.turn_hook(event)
+        return context(name, project.session_memory())
+    session_id, turn_id = event.get("session_id"), event.get("turn_id")
+    if name not in ("UserPromptSubmit", "Stop") or not session_id or not turn_id:
+        return {}
+    state = project.state_path(session_id)
+    if state is None:
+        return {}
+    receipt = sha256(f"{session_id}\0{turn_id}".encode()).hexdigest()[:32]
+    if name == "UserPromptSubmit":
+        project.start_turn(state, receipt)
+        return context(name, f"本轮有实质性成果时，在交付前从当前工作区运行 {append_command(receipt)}。")
+    baseline = project.read_state(state)
+    if baseline is None or baseline["receipt"] != receipt:
+        return {}
+    reason = project.finish_turn(state, baseline, not event.get("stop_hook_active"))
+    return {"decision": "block", "reason": reason} if reason else {}
+
+
+def antigravity_workspace(event):
+    if not event.get("cwd"):
+        return None
+    cwd = Path(event["cwd"]).resolve()
+    mounted = [Path(path).resolve() for path in event.get("workspacePaths", []) if path]
+    containing = [root for root in mounted if cwd.is_relative_to(root)]
+    if not containing:
+        return None
+    mount = max(containing, key=lambda path: len(path.parts))
+    root = workspace_root(cwd, fallback=mount)
+    if root.is_relative_to(mount):
+        return root
+    return mount
+
+
+def antigravity_hook(event):
+    name = event["hookEventName"]
+    workspace = antigravity_workspace(event)
+    if workspace is None:
+        return {}
+    project = ProjectMemory(workspace)
+    if not project.available():
+        return {}
+    if name == "SessionStart":
+        return context(name, project.session_memory(workspace), antigravity=True)
+    conversation = event.get("conversationId")
+    if name not in ("PreInvocation", "Stop") or not conversation:
+        return {}
+    state = project.state_path(f"antigravity:{conversation}")
+    if state is None:
+        return {}
+    baseline = project.read_state(state)
+    if name == "PreInvocation":
+        step = event.get("initialNumSteps")
+        if baseline is not None and (
+            event.get("invocationNum") != 0 or baseline.get("step") == step
+        ):
+            return {}
+        receipt = uuid4().hex
+        project.start_turn(state, receipt, step)
+        command = append_command(receipt, workspace)
+        return context(name, f"本轮有实质性成果时，在交付前从当前工作区运行 {command}。", antigravity=True)
+    if baseline is None or not event.get("fullyIdle"):
+        return {}
+    may_continue = not event.get("continuationActive") and event.get("terminationReason") == "NO_TOOL_CALL"
+    reason = project.finish_turn(state, baseline, may_continue, workspace)
+    return {"decision": "continue", "reason": reason} if reason else {}
+
+
+def handle_hook(event):
+    if "hook_event_name" in event:
+        return codex_hook(event)
+    if "hookEventName" in event:
+        return antigravity_hook(event)
     return {}
 
 
@@ -235,15 +309,24 @@ def main():
         print(json.dumps(output))
         return
 
-    if sys.argv[1] != "append" or len(sys.argv) not in (3, 4) or not sys.argv[2].strip():
-        raise SystemExit('Usage: project_memory.py [append "summary" [receipt]]')
-    receipt = sys.argv[3] if len(sys.argv) == 4 else None
+    args = sys.argv[2:]
+    selected = Path(args[-1]).resolve() if len(args) >= 3 and args[-2] == "--workspace" else None
+    if selected is not None:
+        args = args[:-2]
+    if sys.argv[1] != "append" or len(args) not in (1, 2) or not args[0].strip():
+        raise SystemExit('Usage: project_memory.py append "summary" [receipt] [--workspace path]')
+    summary = args[0].strip()
+    receipt = args[1] if len(args) == 2 else None
     if receipt is not None and not RECEIPT_PATTERN.fullmatch(receipt):
-        raise SystemExit("Invalid Codex turn receipt.")
-    project = ProjectMemory(workspace_root(Path.cwd()))
+        raise SystemExit("Invalid turn receipt.")
+    cwd = Path.cwd().resolve()
+    workspace = selected or workspace_root(cwd)
+    if not cwd.is_relative_to(workspace):
+        raise SystemExit("Run the append command from the selected workspace.")
+    project = ProjectMemory(workspace)
     if not project.available():
         raise SystemExit("Project memory is unavailable for this workspace.")
-    log = project.append(sys.argv[2].strip(), receipt)
+    log = project.append(summary, receipt)
     print(log.relative_to(project.root).as_posix())
 
 
