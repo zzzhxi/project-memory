@@ -36,16 +36,27 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`，只更新 `projec
 
 长期约定保存在 `.workbuddy/memory/MEMORY.md`。用户要求记住或更正稳定约定时，助手创建或原地更新长期笔记，并在当天记录这次决定。长期笔记控制在 3000 字符内，适合记录项目边界、关键入口、稳定决策和已确认的维护规则。已有项目文档时，留下相对路径和查阅用途。
 
-有跨会话价值的交付、排障或决策追加到 `.workbuddy/memory/YYYY-MM-DD.md`。新文件以日期作标题，每项工作按 `## HH:MM 任务标题` 分节。交付写产出、关键入口、验证和遗留项，排障写症状、已排除的原因、可疑环节和下一步。普通问答和简单查看不写日志。每篇日志预览至多 1500 字符，优先保留最近的完整任务节。
+有跨会话价值的内容只追加到按本地日期命名的 `.workbuddy/memory/YYYY-MM-DD.md`。正文使用自由 Markdown。标题、时间、列表和行内前缀按实际内容写在正文里即可。普通问答和简单查看不写日志。每篇日志的读取预览至多 1500 字符，优先显示最近内容。
+
+```markdown
+## 修复空表导出超时
+
+- 导出流程收到空结果后没有结束。在 `src/export.py` 加入空结果处理，直接返回带表头的文件。
+- 空表导出的文件包含表头，普通报表的列顺序和数据保持一致。
+
+### 追加
+
+补充空表导出的示例，并核对示例中的列名与实际输出一致。
+```
 
 完成实质性工作时，助手按需蒸馏超过 30 天的日志。确认长期笔记已合并仍有效的结论后，再把原日志移入 `.workbuddy/memory/archive/`。日期日志始终保留原文。回合基准存放在由 Git 忽略的 `.workbuddy/.hook-state/`。
 
 ```sh
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" read
-python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" append "- 验证：回归测试通过" --title "修复导出超时"
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" append "补充空表导出的示例，并核对列名。"
 ```
 
-手动读写时，从对应工作区运行脚本，并按实际位置调整脚本路径。
+手动读写时，从对应工作区运行脚本，并按实际位置调整脚本路径。既有的 `--title` 参数仍可显式添加一个 Markdown 二级标题。
 
 Codex 的 Git 项目使用当前工作树根目录。Antigravity 在已挂载项目范围内定位 Git 根，若项目只挂载了子目录，则以该子目录为边界。两个客户端打开相同的项目根目录时，读写的是同一套文件。普通目录按各客户端打开的工作区定位。无项目的 Antigravity 对话跳过记忆。
 

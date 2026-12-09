@@ -7,7 +7,7 @@ import stat
 import subprocess
 import sys
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -98,10 +98,10 @@ def memory_command(action, *arguments, workspace=None):
 
 
 def append_command(receipt=None, workspace=None):
-    arguments = ["记录要点"]
+    arguments = ["日志正文"]
     if receipt:
         arguments.append(receipt)
-    return memory_command("append", *arguments, "--title", "任务标题", workspace=workspace)
+    return memory_command("append", *arguments, workspace=workspace)
 
 
 def recent_log_sections(text):
@@ -279,20 +279,19 @@ class ProjectMemory:
                         return log
         return None
 
-    def append(self, summary, receipt, title=None):
+    def append(self, markdown, receipt):
         self.memory.mkdir(parents=True, exist_ok=True)
         with append_lock(self.memory / ".append.lock"):
-            now = datetime.now()
-            if receipt and (recorded := self.existing_entry(receipt, now.date())):
+            today = date.today()
+            if receipt and (recorded := self.existing_entry(receipt, today)):
                 return recorded
-            log = self.memory / f"{now.date()}.md"
+            log = self.memory / f"{today}.md"
             if log.resolve() != log:
                 raise OSError("Daily log must be stored inside the workspace memory directory.")
-            marker = f"\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
-            heading = f"## {now:%H:%M}" + (f" {title}" if title else "")
+            marker = f"\n\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
             with log.open("ab") as file:
-                separator = "\n\n" if file.tell() else f"# {now.date()}\n\n"
-                entry = f"{separator}{heading}\n\n{summary}\n{marker}"
+                separator = "\n\n" if file.tell() else ""
+                entry = f"{separator}{markdown}{marker}"
                 file.write(entry.encode("utf-8"))
             return log
 
@@ -446,7 +445,7 @@ def main():
     else:
         raise SystemExit(
             'Usage: project_memory.py read [--workspace path]\n'
-            '       project_memory.py append "summary" [receipt] [--title task] [--workspace path]'
+            '       project_memory.py append "Markdown" [receipt] [--title task] [--workspace path]'
         )
     cwd = Path.cwd().resolve()
     workspace = args.workspace.resolve() if args.workspace else workspace_root(cwd)
@@ -459,9 +458,11 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8")
         print(project.read_memory())
         return
+    markdown = sys.argv[2]
+    if args.title and (title := " ".join(args.title.split())):
+        markdown = f"## {title}\n\n{markdown}"
     try:
-        title = " ".join(args.title.split()) if args.title else None
-        log = project.append(sys.argv[2].strip(), args.receipt, title)
+        log = project.append(markdown, args.receipt)
     except OSError as error:
         raise SystemExit(str(error)) from error
     print(log.relative_to(project.root).as_posix())

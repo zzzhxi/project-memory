@@ -119,7 +119,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=12) as pool:
             list(pool.map(lambda token: self.append("note " + token, token), receipts))
         text = self.log.read_text(encoding="utf-8")
-        self.assertEqual(text.count(f"# {date.today()}"), 1)
+        self.assertCountEqual(re.findall(r"(?m)^note ([a-f0-9]{32})$", text), set(receipts))
         self.assertEqual(text.count(f"project-memory-turn:{receipt}"), 1)
         self.assertEqual(text.count("project-memory-turn:"), 9)
 
@@ -275,14 +275,12 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.append("duplicate", receipt)
         self.assertNotIn("duplicate", self.log.read_text(encoding="utf-8"))
 
-    def test_creation_and_append_use_one_date_title_with_named_tasks(self):
-        self.append("- 结果：修复导出", title="修复导出\n并回归")
-        self.append("- 验证：空记录测试通过", title="核对空记录")
-        log = self.log.read_text(encoding="utf-8")
-        self.assertTrue(log.startswith(f"# {date.today()}\n\n"))
-        self.assertEqual(log.count(f"# {date.today()}\n"), 1)
-        self.assertRegex(log, r"(?m)^## \d{2}:\d{2} 修复导出 并回归$")
-        self.assertRegex(log, r"(?m)^## \d{2}:\d{2} 核对空记录$")
+    def test_append_preserves_author_markdown_without_adding_headings(self):
+        body = "整理导出流程。  \n空表也返回列名。\n"
+        followup = "### 追加\n\n- 补测普通报表，列顺序正确。"
+        self.append(body)
+        self.append(followup)
+        self.assertEqual(self.log.read_bytes(), f"{body}\n\n{followup}".encode("utf-8"))
 
     def test_existing_workbuddy_log_is_appended_without_rewriting_bytes(self):
         self.memory.mkdir(parents=True)
@@ -290,11 +288,15 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.log.write_bytes(existing)
 
         self.append("旧命令格式依然可用")
-        self.append("- 决策：继续沿用旧接口", title="确认接口")
+        self.append("- **决定** 沿用旧接口。", title="确认接口")
         log = self.log.read_bytes()
         self.assertTrue(log.startswith(existing))
         self.assertNotIn(f"# {date.today()}".encode(), log[len(existing):])
-        self.assertIn("确认接口", log[len(existing):].decode())
+        appended = log[len(existing):].decode()
+        self.assertEqual(
+            appended,
+            "\n\n旧命令格式依然可用\n\n## 确认接口\n\n- **决定** 沿用旧接口。",
+        )
 
     def test_daily_preview_keeps_recent_complete_task_sections(self):
         self.memory.mkdir(parents=True)
