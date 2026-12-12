@@ -1,7 +1,10 @@
+import base64
+import importlib.util
 import json
 import os
 import shutil
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -10,12 +13,16 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "plugins" / "project-memory"
 SCRIPT = PACKAGE / "hooks" / "project_memory.py"
 RECEIPT = re.compile(r"\b[a-f0-9]{32}\b")
+SPEC = importlib.util.spec_from_file_location("project_memory", SCRIPT)
+hooks = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(hooks)
 
 
 class ProjectMemoryHooks(unittest.TestCase):
@@ -99,6 +106,38 @@ class ProjectMemoryHooks(unittest.TestCase):
             )
             self.assertIn("中文目录", json.dumps(json.loads(proc.stdout), ensure_ascii=False))
 
+    def test_invalid_events_fail_open_without_creating_state(self):
+        codex = {"hook_event_name": "UserPromptSubmit", "cwd": str(self.workspace),
+                 "session_id": "s", "turn_id": "t"}
+        ag = {"hookEventName": "PreInvocation", "cwd": str(self.child),
+              "workspacePaths": [str(self.workspace)], "conversationId": "c"}
+        for payload in (
+            None, 1, ["hook_event_name"], "hookEventName", {}, {"hook_event_name": "SessionStart"},
+            dict(codex, hook_event_name=None), dict(codex, cwd=None), dict(codex, cwd=""),
+            dict(codex, cwd=8), dict(codex, session_id=1), dict(codex, turn_id=[1]),
+            dict(ag, cwd=None), dict(ag, cwd=5), dict(ag, workspacePaths=None),
+            dict(ag, workspacePaths=1), dict(ag, workspacePaths=str(self.workspace)),
+            dict(ag, workspacePaths=[{"invalid": 1}]), dict(ag, conversationId=["c"]),
+            dict(ag, invocationNum=False), dict(ag, initialNumSteps="1"),
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.invoke(payload), {})
+        self.assertFalse((self.workspace / ".workbuddy").exists())
+
+    def test_memory_disabled_skips_both_hosts_and_manual_commands(self):
+        self.memory.parent.mkdir()
+        (self.memory.parent / "memory.disabled").touch()
+        for event in ("SessionStart", "UserPromptSubmit", "Stop"):
+            self.assertEqual(self.codex(event), {})
+        for event in ("SessionStart", "PreInvocation", "Stop"):
+            self.assertEqual(self.antigravity(event, fullyIdle=True, terminationReason="NO_TOOL_CALL"), {})
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.append("disabled")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.read()
+        self.assertFalse(self.memory.exists())
+        self.assertFalse((self.memory.parent / ".hook-state").exists())
+
     def test_partial_state_fails_open_and_next_execution_recovers(self):
         self.codex("UserPromptSubmit")
         runtime = self.workspace / ".workbuddy" / ".hook-state"
@@ -168,11 +207,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertNotIn("project_memory.py", stop["reason"])
         self.assertRegex(stop["reason"], r"[a-f0-9]{32}")
 
-    def test_linked_directory_outside_workspace_is_ignored(self):
-        outside = self.root / "outside"
-        outside.mkdir()
-        (outside / "secret.txt").write_text("secret", encoding="ascii")
-        link = self.workspace / "linked"
+    def link_directory(self, link, outside):
         try:
             link.symlink_to(outside, target_is_directory=True)
         except (OSError, NotImplementedError):
@@ -181,10 +216,33 @@ class ProjectMemoryHooks(unittest.TestCase):
                 capture_output=True,
             ).returncode:
                 self.skipTest("Creating directory links requires extra privileges")
+
+    def test_linked_directory_outside_workspace_is_ignored(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("secret", encoding="ascii")
+        self.link_directory(self.workspace / "linked", outside)
         fields = {"workspacePaths": [str(self.workspace)]}
         self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1, **fields)
         (outside / "secret.txt").write_text("changed", encoding="ascii")
         self.assertEqual(self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL", **fields), {})
+
+    def test_git_indexed_directory_replaced_by_link_is_ignored(self):
+        self.git("init", "-q")
+        nested = self.child / "nested"
+        nested.mkdir()
+        (nested / "tracked.txt").write_bytes(b"original")
+        self.git("add", "--", "child")
+        outside = self.root / "outside"
+        self.child.rename(outside)
+        self.link_directory(self.child, outside)
+        self.assertIn(b"child/nested/tracked.txt", self.git("ls-files"))
+        self.codex("UserPromptSubmit")
+        (outside / "nested" / "tracked.txt").write_bytes(b"changed outside")
+        self.assertEqual(self.codex("Stop"), {})
+        self.codex("UserPromptSubmit")
+        (self.workspace / "local.txt").touch()
+        self.assertEqual(self.codex("Stop")["decision"], "block")
 
     def test_stale_hook_state_is_pruned_on_next_turn(self):
         self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1)
@@ -193,11 +251,16 @@ class ProjectMemoryHooks(unittest.TestCase):
         stale.write_text("{}", encoding="utf-8")
         old = time.time() - 2 * 24 * 3600
         os.utime(stale, (old, old))
+        unrelated = [runtime / "settings.json", runtime / ("g" * 64 + ".json"), runtime / ("a" * 63 + ".json")]
+        for path in unrelated:
+            path.write_bytes(b"{}")
+            os.utime(path, (old, old))
         fresh = runtime / ("1" * 64 + ".json")
         fresh.write_text("{}", encoding="utf-8")
         self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=2)
         self.assertFalse(stale.exists())
         self.assertTrue(fresh.exists())
+        self.assertTrue(all(path.exists() for path in unrelated))
 
     def test_repo_ignore_rule_keeps_memory_out_of_git(self):
         self.git("init", "-q")
@@ -240,7 +303,7 @@ class ProjectMemoryHooks(unittest.TestCase):
             self.assertIn("按需读取命令", policy)
             self.assertNotIn("共享长期约定", policy)
             self.assertNotIn("Codex 写入的结果", policy)
-        self.assertIn("--workspace", antigravity_policy)
+            self.assertEqual(policy.count("--workspace"), 2)
         text = self.read(workspace=self.workspace, cwd=self.child)
         self.assertIn("共享长期约定", text)
         self.assertIn("Codex 写入的结果", text)
@@ -252,6 +315,25 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn("Antigravity 写入的结果", loaded)
         self.assertEqual(self.antigravity("SessionStart", cwd="", workspacePaths=[]), {})
         self.assertEqual(self.antigravity("SessionStart", cwd=str(self.root)), {})
+
+    def test_codex_session_commands_pin_non_git_root_from_child(self):
+        policy = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        start = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
+        receipt = RECEIPT.search(start).group()
+        read, append = (line.split("：", 1)[1] for line in policy.splitlines() if "--workspace" in line)
+        append = append.replace("'日志正文'", f"'saved' {receipt}")
+        for command_line in (append, read):
+            if os.name == "nt":
+                encoded = base64.b64encode(command_line.encode("utf-16le")).decode()
+                args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+            else:
+                args = ["sh", "-c", command_line]
+            result = subprocess.run(args, cwd=self.child, check=True, capture_output=True)
+        self.assertIn(b"saved", result.stdout)
+        self.assertIn(receipt, self.log.read_text(encoding="utf-8"))
+        self.assertFalse((self.child / ".workbuddy").exists())
+        (self.child / "result.txt").touch()
+        self.assertEqual(self.codex("Stop"), {})
 
     def test_read_selects_recent_dated_logs_across_gaps_and_reports_expired_logs(self):
         self.memory.mkdir(parents=True)
@@ -308,16 +390,65 @@ class ProjectMemoryHooks(unittest.TestCase):
         stop = self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL")
         self.assertEqual(stop["decision"], "continue")
         self.assertIn(receipt, stop["reason"])
+        state, = (self.memory.parent / ".hook-state").glob("*.json")
+        self.assertEqual(self.antigravity("PreInvocation", invocationNum=2, initialNumSteps=7), {})
+        self.assertEqual(json.loads(state.read_bytes())["receipt"], receipt)
         self.append("补记", receipt, self.workspace, self.child)
         self.append("补记", receipt, self.workspace, self.child)
-        self.antigravity("PreInvocation", invocationNum=2, initialNumSteps=7)
         self.assertEqual(self.antigravity(
             "Stop", fullyIdle=True, continuationActive=True, terminationReason="NO_TOOL_CALL",
         ), {})
+        self.assertFalse(state.exists())
         log = self.log.read_text(encoding="utf-8")
         self.assertIn("已有记录", log)
         self.assertEqual(log.count("补记"), 1)
         self.assertNotIn(receipt, self.read(self.workspace, self.child))
+
+    def test_interrupted_continuation_allows_new_step_and_never_repeats_prompt(self):
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1)
+        (self.workspace / "one").touch()
+        stop = dict(fullyIdle=True, terminationReason="NO_TOOL_CALL")
+        first = self.antigravity("Stop", **stop)
+        self.assertEqual(first["decision"], "continue")
+        state, = (self.memory.parent / ".hook-state").glob("*.json")
+        self.assertEqual(self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1), {})
+        self.assertEqual(self.antigravity("Stop", fullyIdle=False), {})
+        self.assertTrue(state.exists())
+        next_turn = self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=5)
+        self.assertIn("injectSteps", next_turn)
+        current = json.loads(state.read_bytes())
+        self.assertEqual(current["step"], 5)
+        self.assertNotIn(current["receipt"], first["reason"])
+        (self.workspace / "two").touch()
+        self.assertIn(current["receipt"], self.antigravity("Stop", **stop)["reason"])
+        self.assertEqual(self.antigravity("Stop", **stop), {})
+        self.assertFalse(state.exists())
+
+    def test_logged_stop_skips_fingerprint_and_cleans_state(self):
+        project = hooks.ProjectMemory(self.workspace)
+        state = project.state_path("logged")
+        receipt = "a" * 32
+        project.start_turn(state, receipt)
+        project.append("done", receipt)
+        (self.workspace / "changed").touch()
+        with patch.object(project, "fingerprint", side_effect=AssertionError("unexpected scan")):
+            self.assertIsNone(project.finish_turn(state, project.read_state(state), True))
+        self.assertFalse(state.exists())
+
+    def test_slow_stop_does_not_overwrite_a_newer_turn(self):
+        project = hooks.ProjectMemory(self.workspace)
+        state = project.state_path("overlap")
+        project.start_turn(state, "a" * 32, step=1)
+        previous = project.read_state(state)
+        current = dict(previous, receipt="b" * 32, step=2)
+
+        def overlapping_scan():
+            state.write_bytes(json.dumps(current).encode())
+            return "changed"
+
+        with patch.object(project, "fingerprint", side_effect=overlapping_scan):
+            self.assertIsNone(project.finish_turn(state, previous, True, retain_on_continue=True))
+        self.assertEqual(project.read_state(state), current)
 
     def test_antigravity_allows_read_only_logged_and_cancelled_turns(self):
         self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1)
@@ -421,6 +552,60 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertNotIn("代码内的伪标题", excerpt)
         self.assertNotIn("原始工具输出", excerpt)
 
+    def test_large_log_preserves_latest_heading_and_split_receipts(self):
+        self.memory.mkdir(parents=True)
+        receipt = "b" * 32
+        marker = f"\n<!-- project-memory-turn:{receipt} -->\n".encode()
+        tail = b"## Newest\n" + b"body\n" * 13000
+        tail += b"x" * (65536 - len(tail) - 30) + b"\nresult\n"
+        prefix = b"## Old\n~~~\n" + b"## hidden\n" * 30000 + b"~~~\n"
+        self.log.write_bytes(prefix + marker + tail)
+        self.assertLess(len(tail), 65536)
+        self.assertGreater(len(tail) + len(marker), 65536)
+        self.append("duplicate", receipt)
+        self.assertEqual(self.log.stat().st_size, len(prefix + marker + tail))
+        text = self.read().split(f"### {self.log.name}\n", 1)[1]
+        self.assertLessEqual(len(text), 1500)
+        self.assertIn("## Newest", text)
+        self.assertIn("result", text)
+        self.assertNotIn("hidden", text)
+        self.assertNotIn(receipt, text)
+
+    def test_visible_log_size_excludes_receipts_and_trailing_whitespace(self):
+        self.memory.mkdir(parents=True)
+        notes = "".join(f"## Task {i}\n\nnote\n\n<!-- project-memory-turn:{i:032x} -->\n\n" for i in range(50))
+        self.log.write_text(notes, encoding="utf-8")
+        text = self.read()
+        self.assertEqual(text.count("## Task "), 50)
+        self.assertNotIn(hooks.DAILY_PREVIEW_NOTICE, text)
+        self.assertNotIn("project-memory-turn", text)
+        self.log.write_text("## Latest\n" + "data\n" * 1200 + "last line" + "\n" * 7000, encoding="utf-8")
+        self.assertTrue(self.read().endswith("last line"))
+
+    def test_codex_install_uses_custom_home_and_matches_manifests(self):
+        home = self.root / "Codex home"
+        with (
+            patch.dict(os.environ, CODEX_HOME=str(home)),
+            patch.object(sys, "argv", ["install.py", "codex"]),
+            patch("shutil.which", return_value="codex"),
+            patch("subprocess.run") as run,
+            patch("builtins.print"),
+        ):
+            runpy.run_path(str(REPO / "install.py"), run_name="__main__")
+        marketplace = home / "local-marketplaces" / "project-memory"
+        self.assertTrue((marketplace / ".agents/plugins/marketplace.json").is_file())
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ["codex", "plugin", "marketplace", "add", str(marketplace)],
+            ["codex", "plugin", "add", "project-memory@project-memory"],
+        ])
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["env"]["CODEX_HOME"], str(home))
+        installed = marketplace / "plugins/project-memory"
+        self.assertEqual((installed / "hooks/project_memory.py").read_bytes(), SCRIPT.read_bytes())
+        codex = json.loads((installed / ".codex-plugin/plugin.json").read_bytes())
+        ag = json.loads((installed / ".antigravity-plugin/plugin.json").read_bytes())
+        self.assertEqual(codex["version"], ag["version"])
+
     def test_antigravity_global_install_is_repeatable_and_preserves_other_hooks(self):
         config_dir = self.root / "Antigravity config with spaces"
         config_dir.mkdir()
@@ -437,9 +622,26 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn("injectSteps", self.antigravity("SessionStart", command=command))
 
         config["project-memory"]["enabled"] = False
+        group = config["project-memory"]
+        group["Stop"].append({"type": "command", "command": "extra"})
+        if os.name == "nt":
+            prefix, encoded = command.rsplit(" ", 1)
+            decoded = base64.b64decode(encoded).decode("utf-16le")
+            self.assertIn(str(config_dir / "project-memory-plugin/hooks/project_memory.py"), decoded)
+            old = decoded.replace(sys.executable.replace("'", "''"), "old-python.exe")
+            old_command = prefix + " " + base64.b64encode(old.encode("utf-16le")).decode()
+        else:
+            old_command = "old-python " + command.split(" ", 1)[1]
+        self.assertNotEqual(old_command, command)
+        for event in ("SessionStart", "PreInvocation", "Stop"):
+            group[event][0]["command"] = old_command
         config_path.write_text(json.dumps(config), encoding="utf-8")
         subprocess.run(installer, check=True, capture_output=True)
-        self.assertIs(json.loads(config_path.read_text())["project-memory"]["enabled"], False)
+        updated = json.loads(config_path.read_bytes())
+        self.assertIs(updated["project-memory"]["enabled"], False)
+        self.assertEqual(updated["some-other-hook"], unrelated["some-other-hook"])
+        for event in ("SessionStart", "PreInvocation", "Stop"):
+            self.assertEqual([h["command"] for h in updated["project-memory"][event]], [command])
 
 
 if __name__ == "__main__":

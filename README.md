@@ -20,7 +20,9 @@ Windows 使用下列命令。macOS 和 Linux 将 `python` 换成 `python3`。
 
 Codex 安装程序通过 CLI 安装 `project-memory@project-memory`，支持自定义 `CODEX_HOME`。如果已有早期的项目记忆插件，先在 Codex 中禁用旧安装，再审阅新插件的 Hook，以免两个版本同时运行。
 
-Antigravity 安装程序合并 `~/.gemini/config/hooks.json`，只更新 `project-memory` 组，并保留该组原有的启用状态。桌面端通过 **Customizations → Hooks** 查看。也可以在已安装 `agy` 且 `python` 命令可用的环境，通过 `agy plugin install ./plugins/project-memory` 安装同一个原生插件包。每个 Antigravity 配置只选一种安装方式。
+Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替换整个 `project-memory` 组的处理器，保留该组的 `enabled` 和其他顶层组。**自定义 Hook 请放在独立的顶层组中**，以免更新时被覆盖。切换 Python 环境后，用新解释器重新安装即可替换旧命令。
+
+桌面端通过 **Customizations → Hooks** 查看。也可以在已安装 `agy` 且 `python` 命令可用的环境，通过 `agy plugin install ./plugins/project-memory` 安装同一个原生插件包。每个 Antigravity 配置只选一种安装方式。
 
 更新时运行 `git pull`，再重复原安装命令。另一个客户端可以在同一工作区直接读回已有记忆。
 
@@ -35,6 +37,10 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`，只更新 `projec
 只有任务涉及项目修改、续接或历史时，助手才用 `read` 读取记忆正文。通用问答和简单查看指定文件可直接进行。读取顺序是 `MEMORY.md`，然后是实际存在的最近两篇日期日志，从新到旧。即便几天没有记日志，也能找到上次工作的记录。回查早期问题时，用 `rg --hidden` 按日期或关键词搜索对应记忆和归档。
 
 完整的读取和追加命令只在会话开局给出一次。之后每轮只注入一句提示和 32 位回执，正文写入开局给出的追加命令，回执放在正文之后。这样每轮上下文不重复携带 Python 和脚本路径。
+
+两端的开局命令都用 `--workspace` 固定项目根目录。从子目录执行时保留这个参数。手动追加并带回执时，参数顺序为 `append "日志正文" 回执 --workspace "工作区路径"`。
+
+`Stop` 找到本轮回执后会跳过文件扫描。Antigravity 请求补写时保留原回执，续跑期间不再生成第二个回执，最终空闲的 `Stop` 清理状态。若续跑中断，新回合首个调用的 `invocationNum` 为 0 且 `initialNumSteps` 变化时会重新建立基准。
 
 长期约定保存在 `.workbuddy/memory/MEMORY.md`。用户要求记住或更正稳定约定时，助手创建或原地更新长期笔记，并在当天记录这次决定。长期笔记控制在 3000 字符内，适合记录项目边界、关键入口、稳定决策和已确认的维护规则。已有项目文档时，留下相对路径和查阅用途。
 
@@ -76,6 +82,10 @@ Git 忽略规则只对尚未跟踪的文件生效。旧日志若已被跟踪，�
 
 ## 执行内容
 
-两个客户端的 Hook 都调用同一个 `project_memory.py`，只访问选定工作区的记忆文件和辅助状态，用文件元数据判断项目是否发生变化。Git 项目用 `git ls-files` 列出文件，没有 Git 或 Git 不可用时改用目录遍历；两种情况都只记录文件名、大小和修改时间，并对目录做一次解析，避免链接把范围带到工作区之外。超过一天的回合状态会在下一轮开始时清理。Windows 安装程序使用 PowerShell 的编码命令处理带空格的启动路径。Codex 包内的命令调用 `hooks/run-hook.cmd`，Antigravity 全局配置使用安装时的 Python 解释器和脚本绝对路径。
+两个客户端的 Hook 都调用同一个 `project_memory.py`。事件为空、工作目录无效或缺少必要的回合标识时，Hook 返回 `{}` 并正常退出。每轮开始只清理 `.workbuddy/.hook-state/` 下超过一天、以 64 位小写十六进制字符串命名的回合 JSON 文件。
+
+Git 项目用 `git ls-files` 列出文件，没有 Git 或 Git 不可用时改用目录遍历。两种方式都只用文件名、大小和修改时间判断变化，跳过链接目录。即使 Git 索引仍保留被替换目录下的文件，也会先检查父目录。日报预览按行处理长日志，保留最近任务，回执从文件末尾分块查找。
+
+Windows 安装程序使用 PowerShell 的编码命令处理带空格的启动路径。Codex 包内的命令调用 `hooks/run-hook.cmd`，Antigravity 全局配置使用安装时的 Python 解释器和脚本绝对路径。
 
 [Codex Hooks 文档](https://learn.chatgpt.com/docs/hooks) · [Antigravity Hooks 文档](https://antigravity.google/docs/hooks/) · [Antigravity 插件文档](https://antigravity.google/docs/build-plugins/)

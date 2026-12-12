@@ -7,9 +7,11 @@ import stat
 import subprocess
 import sys
 import time
+from collections import deque
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from hashlib import sha256
+from itertools import chain
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -135,27 +137,53 @@ def task_entry(markdown, title, now):
     return f"{line}\n\n{text}" if text else line
 
 
-def recent_log_sections(text):
-    lines = []
+def log_lines(source):
+    # Delay blank lines so trailing whitespace never displaces the latest task.
+    blanks = 0
+    after_receipt = False
+    for line in source:
+        if RECEIPT_COMMENT.fullmatch(line):
+            after_receipt = True
+            blanks += 1
+            continue
+        if not line.strip():
+            if not after_receipt:
+                blanks += 1
+            continue
+        for _ in range(min(blanks, DAILY_CONTEXT_LIMIT + 1)):
+            yield "\n"
+        blanks = 0
+        after_receipt = False
+        yield line
+
+
+def recent_log_sections(source):
+    section = ""
     fence = None
-    for line in text.splitlines():
+    for line in source:
+        line = line.rstrip("\r\n")
         match = CODE_FENCE.match(line)
         if match:
             marker, suffix = match.groups()
             if fence is None:
                 fence = marker
-                lines.append("[代码块见原日志]")
+                line = "[代码块见原日志]"
             elif marker.startswith(fence) and not suffix.strip():
                 fence = None
+                continue
+            else:
+                continue
+        elif fence is not None:
             continue
-        if fence is not None:
-            continue
-        if TASK_HEADING.match(line) and lines:
-            yield "\n".join(lines).strip()
-            lines = []
-        lines.append(line)
-    if lines:
-        yield "\n".join(lines).strip()
+        if TASK_HEADING.match(line) and section:
+            yield section.strip()
+            section = ""
+        section += line + "\n"
+        # An oversized task only needs its heading and tail for the preview.
+        if len(section) > 3 * DAILY_CONTEXT_LIMIT:
+            section = section[:DAILY_CONTEXT_LIMIT] + "\n" + section[-DAILY_CONTEXT_LIMIT:]
+    if section:
+        yield section.strip()
 
 
 def clip_latest_section(section, allowance):
@@ -178,22 +206,36 @@ def clip_latest_section(section, allowance):
     return "\n".join([prefix, *reversed(tail)])
 
 
-def daily_preview(text):
-    if len(text) <= DAILY_CONTEXT_LIMIT:
-        return text
-    remaining = DAILY_CONTEXT_LIMIT - len(DAILY_PREVIEW_NOTICE)
-    kept = []
-    for section in reversed(list(recent_log_sections(text))):
+def daily_preview(source):
+    # Keep short entries verbatim. For long logs, parse fences from the start
+    # but retain only the most recent sections that can fit in the preview.
+    lines = log_lines(source)
+    sample = []
+    length = 0
+    for line in lines:
+        sample.append(line)
+        length += len(line)
+        if length > DAILY_CONTEXT_LIMIT + 1:
+            break
+    else:
+        text = "".join(sample).strip()
+        if len(text) <= DAILY_CONTEXT_LIMIT:
+            return text
+    budget = DAILY_CONTEXT_LIMIT - len(DAILY_PREVIEW_NOTICE)
+    kept = deque()
+    size = 0
+    for section in recent_log_sections(chain(sample, lines)):
         if not section:
             continue
-        allowance = remaining - 2
-        if len(section) > allowance:
-            if not kept:
-                kept.append(clip_latest_section(section, allowance))
-            break
+        while kept and size + len(section) + 2 > budget:
+            size -= len(kept.popleft()) + 2
         kept.append(section)
-        remaining -= len(section) + 2
-    return "\n\n".join([DAILY_PREVIEW_NOTICE, *reversed(kept)])
+        size += len(section) + 2
+    if not kept:
+        return ""
+    if size > budget:
+        kept[0] = clip_latest_section(kept[0], budget - 2)
+    return "\n\n".join([DAILY_PREVIEW_NOTICE, *kept])
 
 
 class ProjectMemory:
@@ -237,13 +279,13 @@ class ProjectMemory:
             if log_date <= today and path.is_file() and path.resolve() == path:
                 yield log_date, path
 
-    def session_policy(self, workspace=None):
+    def session_policy(self):
         policy = SCRIPT.with_name("memory-policy.md").read_text(encoding="utf-8")
         return (
             f"项目记忆目录：{self.memory}。\n\n"
             f"{policy.strip()}\n\n"
-            f"按需读取命令：{memory_command('read', workspace=workspace)}\n"
-            f"日期日志追加命令：{append_command(workspace=workspace)}\n"
+            f"按需读取命令：{memory_command('read', workspace=self.root)}\n"
+            f"日期日志追加命令：{append_command(workspace=self.root)}\n"
             "每轮只需在该命令的「日志正文」位置写入内容，回执按当轮提示放在正文之后。"
         )
 
@@ -255,12 +297,11 @@ class ProjectMemory:
         for path in paths:
             if not path.is_file() or path.resolve() != path:
                 continue
-            raw = path.read_text(encoding="utf-8-sig")
-            text = RECEIPT_COMMENT.sub("", raw).strip()
             if path.name == "MEMORY.md":
-                text = text[:SUMMARY_LIMIT]
+                text = RECEIPT_COMMENT.sub("", path.read_text(encoding="utf-8-sig")).strip()[:SUMMARY_LIMIT]
             else:
-                text = daily_preview(text)
+                with path.open(encoding="utf-8-sig") as source:
+                    text = daily_preview(source)
             if text:
                 parts.append(f"### {path.name}\n{text}")
         if not parts:
@@ -301,13 +342,20 @@ class ProjectMemory:
             candidates = self.scanned_paths()
         digest = sha256()
         rows = []
+        directories = {self.root: True}
         for relative, path, info in candidates:
             if path.is_relative_to(self.memory) or path.is_relative_to(self.runtime):
                 continue
             if info is None:
+                # Git can still list indexed files below a directory replaced by a link.
+                parent = path.parent
+                if parent not in directories:
+                    directories[parent] = parent.resolve() == parent
+                if not directories[parent]:
+                    continue
                 try:
                     info = path.lstat()
-                except FileNotFoundError:
+                except (FileNotFoundError, NotADirectoryError):
                     continue
             if stat.S_ISREG(info.st_mode):
                 rows.append((path, relative, info))
@@ -317,13 +365,25 @@ class ProjectMemory:
         return digest.hexdigest()
 
     def existing_entry(self, receipt, today):
+        markers = tuple(
+            f"\n<!-- {label}-turn:{receipt} -->".encode("ascii") for label in ("project-memory", "codex")
+        )
+        overlap = max(map(len, markers)) - 1
         for day in (today, today - timedelta(days=1)):
             log = self.memory / f"{day}.md"
             if log.is_file() and log.resolve() == log:
-                content = log.read_bytes()
-                for label in ("project-memory", "codex"):
-                    if f"\n<!-- {label}-turn:{receipt} -->".encode("ascii") in content:
-                        return log
+                # Receipts usually sit at the end. Include markers split across blocks.
+                with log.open("rb") as source:
+                    end = source.seek(0, os.SEEK_END)
+                    suffix = b""
+                    while end:
+                        start = max(0, end - 65536)
+                        source.seek(start)
+                        block = source.read(end - start) + suffix
+                        if any(marker in block for marker in markers):
+                            return log
+                        suffix = block[:overlap]
+                        end = start
         return None
 
     def append(self, markdown, receipt, title=None):
@@ -361,6 +421,8 @@ class ProjectMemory:
     def prune_state(self, max_age=timedelta(days=1)):
         cutoff = time.time() - max_age.total_seconds()
         for path in self.runtime.glob("*.json"):
+            if not re.fullmatch(r"[a-f0-9]{64}\.json", path.name):
+                continue
             try:
                 if path.resolve() == path and path.stat().st_mtime < cutoff:
                     path.unlink(missing_ok=True)
@@ -382,26 +444,43 @@ class ProjectMemory:
             return None
         return baseline
 
-    def finish_turn(self, state, baseline, can_continue):
-        state.unlink(missing_ok=True)
+    def finish_turn(self, state, baseline, can_continue, *, retain_on_continue=False):
         receipt = baseline["receipt"]
-        if not can_continue or baseline["before"] == self.fingerprint():
+        needs_log = (
+            can_continue
+            and not baseline.get("pending")
+            and not self.existing_entry(receipt, date.today())
+            and baseline["before"] != self.fingerprint()
+        )
+        # A slow scan may have overlapped the start of the next turn.
+        if self.read_state(state) != baseline:
             return None
-        if self.existing_entry(receipt, date.today()):
-            return None
-        return supplement_prompt(receipt)
+        if needs_log and retain_on_continue:
+            # Keep the original receipt until the continuation's final Stop.
+            atomic_write(state, json.dumps({**baseline, "pending": True}).encode("utf-8"))
+        else:
+            state.unlink(missing_ok=True)
+        return supplement_prompt(receipt) if needs_log else None
+
+
+def valid_text(value):
+    return isinstance(value, str) and bool(value.strip())
 
 
 def codex_hook(event):
+    if not valid_text(event.get("cwd")):
+        return {}
+    name = event["hook_event_name"]
+    session_id, turn_id = event.get("session_id"), event.get("turn_id")
+    if name != "SessionStart" and not (valid_text(session_id) and valid_text(turn_id)):
+        return {}
+    if name == "Stop" and not isinstance(event.get("stop_hook_active", False), bool):
+        return {}
     project = ProjectMemory(workspace_root(event["cwd"]))
     if not project.available() or project.uses_legacy_hooks():
         return {}
-    name = event["hook_event_name"]
     if name == "SessionStart":
         return context(name, project.session_policy())
-    session_id, turn_id = event.get("session_id"), event.get("turn_id")
-    if name not in ("UserPromptSubmit", "Stop") or not session_id or not turn_id:
-        return {}
     state = project.state_path(session_id)
     if state is None:
         return {}
@@ -417,10 +496,11 @@ def codex_hook(event):
 
 
 def antigravity_workspace(event):
-    if not event.get("cwd"):
+    paths = event.get("workspacePaths")
+    if not valid_text(event.get("cwd")) or not isinstance(paths, list) or not all(map(valid_text, paths)):
         return None
     cwd = Path(event["cwd"]).resolve()
-    mounted = [Path(path).resolve() for path in event.get("workspacePaths", []) if path]
+    mounted = [Path(path).resolve() for path in paths]
     containing = [root for root in mounted if cwd.is_relative_to(root)]
     if not containing:
         return None
@@ -433,6 +513,19 @@ def antigravity_workspace(event):
 
 def antigravity_hook(event):
     name = event["hookEventName"]
+    conversation = event.get("conversationId")
+    if name != "SessionStart" and not valid_text(conversation):
+        return {}
+    if name == "PreInvocation":
+        for key in ("initialNumSteps", "invocationNum"):
+            if key in event and (type(event[key]) is not int or event[key] < 0):
+                return {}
+    if name == "Stop" and (
+        event.get("fullyIdle") is not True
+        or not isinstance(event.get("continuationActive", False), bool)
+        or not valid_text(event.get("terminationReason"))
+    ):
+        return {}
     workspace = antigravity_workspace(event)
     if workspace is None:
         return {}
@@ -440,10 +533,7 @@ def antigravity_hook(event):
     if not project.available():
         return {}
     if name == "SessionStart":
-        return context(name, project.session_policy(workspace), antigravity=True)
-    conversation = event.get("conversationId")
-    if name not in ("PreInvocation", "Stop") or not conversation:
-        return {}
+        return context(name, project.session_policy(), antigravity=True)
     state = project.state_path(f"antigravity:{conversation}")
     if state is None:
         return {}
@@ -457,17 +547,19 @@ def antigravity_hook(event):
         receipt = uuid4().hex
         project.start_turn(state, receipt, step)
         return context(name, append_receipt_prompt(receipt), antigravity=True)
-    if baseline is None or not event.get("fullyIdle"):
+    if baseline is None:
         return {}
     may_continue = not event.get("continuationActive") and event.get("terminationReason") == "NO_TOOL_CALL"
-    reason = project.finish_turn(state, baseline, may_continue)
+    reason = project.finish_turn(state, baseline, may_continue, retain_on_continue=True)
     return {"decision": "continue", "reason": reason} if reason else {}
 
 
 def handle_hook(event):
-    if "hook_event_name" in event:
+    if not isinstance(event, dict):
+        return {}
+    if event.get("hook_event_name") in ("SessionStart", "UserPromptSubmit", "Stop"):
         return codex_hook(event)
-    if "hookEventName" in event:
+    if event.get("hookEventName") in ("SessionStart", "PreInvocation", "Stop"):
         return antigravity_hook(event)
     return {}
 
