@@ -24,12 +24,31 @@ DAILY_PREVIEW_NOTICE = "[最近任务节选，完整记录见当日日志]"
 PREVIEW_TRUNCATION = "[本任务部分内容省略]"
 TASK_HEADING = re.compile(r"^ {0,3}#{1,2}[ \t]+\S")
 HEADING_LINE = re.compile(r"^ {0,3}#{1,6}[ \t]+(\S.*?)[ \t]*$")
-HEADING_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}[ \t]+")
-HEADING_TIME = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?[ \t]+")
+HEADING_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[ \t]+|$)")
+HEADING_TIME = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]+|$)")
 CODE_FENCE = re.compile(r"^ {0,3}(~{3,}|\x60{3,})(.*)$")
 RECEIPT_PATTERN = re.compile(r"[a-f0-9]{32}")
 RECEIPT_COMMENT = re.compile(r"(?m)^<!-- (?:project-memory|codex)-turn:[a-f0-9]{32} -->\s*$")
 LEGACY_SCRIPT = ".workbuddy/project-memory.py"
+GIT_TIMEOUT = object()
+
+
+def same_resolved_path(path):
+    try:
+        return path.resolve() == path
+    except (OSError, RuntimeError):
+        return False
+
+
+def home_directory():
+    try:
+        return Path.home().resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def normalize_title(title):
+    return " ".join(title.split()) if title else ""
 
 
 def git_output(cwd, *args):
@@ -38,7 +57,9 @@ def git_output(cwd, *args):
             ["git", *args], cwd=cwd, capture_output=True, timeout=4, check=True,
             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         ).stdout
-    except (FileNotFoundError, subprocess.SubprocessError):
+    except subprocess.TimeoutExpired:
+        return GIT_TIMEOUT
+    except (FileNotFoundError, OSError, subprocess.SubprocessError):
         return None
 
 
@@ -55,7 +76,7 @@ def atomic_write(path, content):
 
 @contextmanager
 def append_lock(path):
-    if path.resolve() != path:
+    if not same_resolved_path(path):
         raise OSError("Project Memory lock must be stored inside the memory directory.")
     with path.open("a+b") as file:
         if os.name == "nt":
@@ -81,7 +102,7 @@ def append_lock(path):
 def workspace_root(cwd, fallback=None):
     cwd = Path(cwd).resolve()
     top = git_output(cwd, "rev-parse", "--show-toplevel")
-    if top:
+    if top and top is not GIT_TIMEOUT:
         root = Path(os.fsdecode(top.rstrip(b"\r\n"))).resolve()
         if cwd.is_relative_to(root):
             return root
@@ -125,15 +146,17 @@ def supplement_prompt(receipt):
 
 
 def task_entry(markdown, title, now):
-    text = markdown.strip("\r\n")
+    text = markdown.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    clean_title = normalize_title(title)
     first, _, rest = text.partition("\n")
     heading = HEADING_LINE.match(first)
     if heading:
-        title = title or HEADING_TIME.sub("", HEADING_DATE.sub("", heading.group(1)))
-        text = rest.strip("\r\n")
+        extracted = HEADING_TIME.sub("", HEADING_DATE.sub("", heading.group(1)))
+        clean_title = clean_title or normalize_title(extracted)
+        text = rest.strip("\n")
     if not text.strip():
         text = ""
-    line = f"## {now:%H:%M}" + (f" {title}" if title else "")
+    line = f"## {now:%H:%M}" + (f" {clean_title}" if clean_title else "")
     return f"{line}\n\n{text}" if text else line
 
 
@@ -244,12 +267,15 @@ class ProjectMemory:
         self.base = root / ".workbuddy"
         self.memory = self.base / "memory"
         self.runtime = self.base / ".hook-state"
+        self._last_scan_mode = None
 
     def available(self):
+        home = home_directory()
         return (
             self.root.is_dir()
-            and self.root not in (Path.home().resolve(), Path(self.root.anchor))
-            and self.memory.resolve() == self.memory
+            and self.root != Path(self.root.anchor)
+            and (home is None or self.root != home)
+            and same_resolved_path(self.memory)
             and not (self.base / "memory.disabled").exists()
         )
 
@@ -257,16 +283,32 @@ class ProjectMemory:
         if not (self.root / LEGACY_SCRIPT).is_file():
             return False
         config_file = self.root / ".codex" / "hooks.json"
-        if config_file.resolve() != config_file or not config_file.is_file():
+        if not same_resolved_path(config_file) or not config_file.is_file():
             return False
         try:
             config = json.loads(config_file.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             return False
-        for group in config.get("hooks", {}).get("SessionStart", []):
-            for hook in group.get("hooks", []):
+        if not isinstance(config, dict):
+            return False
+        hooks_section = config.get("hooks")
+        if not isinstance(hooks_section, dict):
+            return False
+        groups = hooks_section.get("SessionStart")
+        if not isinstance(groups, list):
+            return False
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            handlers = group.get("hooks")
+            if not isinstance(handlers, list):
+                continue
+            for hook in handlers:
+                if not isinstance(hook, dict):
+                    continue
                 for key in ("command", "commandWindows"):
-                    if LEGACY_SCRIPT in hook.get(key, "").replace("\\", "/"):
+                    value = hook.get(key)
+                    if isinstance(value, str) and LEGACY_SCRIPT in value.replace("\\", "/"):
                         return True
         return False
 
@@ -276,7 +318,7 @@ class ProjectMemory:
                 log_date = date.fromisoformat(path.stem)
             except ValueError:
                 continue
-            if log_date <= today and path.is_file() and path.resolve() == path:
+            if log_date <= today and path.is_file() and same_resolved_path(path):
                 yield log_date, path
 
     def session_policy(self):
@@ -295,13 +337,17 @@ class ProjectMemory:
         paths = [self.memory / "MEMORY.md", *(path for _, path in logs[:2])]
         parts = []
         for path in paths:
-            if not path.is_file() or path.resolve() != path:
+            if not path.is_file() or not same_resolved_path(path):
                 continue
-            if path.name == "MEMORY.md":
-                text = RECEIPT_COMMENT.sub("", path.read_text(encoding="utf-8-sig")).strip()[:SUMMARY_LIMIT]
-            else:
-                with path.open(encoding="utf-8-sig") as source:
-                    text = daily_preview(source)
+            try:
+                if path.name == "MEMORY.md":
+                    content = path.read_text(encoding="utf-8-sig", errors="replace")
+                    text = RECEIPT_COMMENT.sub("", content).strip()[:SUMMARY_LIMIT]
+                else:
+                    with path.open(encoding="utf-8-sig", errors="replace") as source:
+                        text = daily_preview(source)
+            except OSError:
+                continue
             if text:
                 parts.append(f"### {path.name}\n{text}")
         if not parts:
@@ -316,29 +362,44 @@ class ProjectMemory:
         while pending:
             directory = pending.pop()
             try:
-                entries = list(os.scandir(directory))
+                with os.scandir(directory) as scanner:
+                    entries = list(scanner)
             except OSError:
                 continue
             for entry in entries:
                 path = Path(entry.path)
-                if entry.is_dir(follow_symlinks=False):
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_dir:
                     if entry.name in ignored or path in (self.memory, self.runtime):
                         continue
-                    if path.resolve() != path:
+                    if not same_resolved_path(path):
                         continue
                     pending.append(path)
-                elif entry.is_file(follow_symlinks=False):
-                    relative = os.path.relpath(path, self.root).replace(os.sep, "/")
-                    yield relative, path, entry.stat(follow_symlinks=False)
+                    continue
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        info = entry.stat(follow_symlinks=False)
+                        relative = os.path.relpath(path, self.root).replace(os.sep, "/")
+                        yield relative, path, info
+                except OSError:
+                    continue
 
     def fingerprint(self):
+        self._last_scan_mode = None
         listing = git_output(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
+        if listing is GIT_TIMEOUT:
+            return None
         if listing is not None:
+            mode = "git"
             candidates = (
                 (os.fsdecode(name).replace(os.sep, "/"), self.root / os.fsdecode(name), None)
                 for name in set(listing.split(b"\0")) - {b""}
             )
         else:
+            mode = "walk"
             candidates = self.scanned_paths()
         digest = sha256()
         rows = []
@@ -350,18 +411,19 @@ class ProjectMemory:
                 # Git can still list indexed files below a directory replaced by a link.
                 parent = path.parent
                 if parent not in directories:
-                    directories[parent] = parent.resolve() == parent
+                    directories[parent] = same_resolved_path(parent)
                 if not directories[parent]:
                     continue
                 try:
                     info = path.lstat()
-                except (FileNotFoundError, NotADirectoryError):
+                except OSError:
                     continue
             if stat.S_ISREG(info.st_mode):
                 rows.append((path, relative, info))
         for _, relative, info in sorted(rows, key=lambda row: row[0]):
             metadata = (relative, info.st_size, info.st_mtime_ns)
             digest.update(json.dumps(metadata).encode("ascii"))
+        self._last_scan_mode = mode
         return digest.hexdigest()
 
     def existing_entry(self, receipt, today):
@@ -371,7 +433,7 @@ class ProjectMemory:
         overlap = max(map(len, markers)) - 1
         for day in (today, today - timedelta(days=1)):
             log = self.memory / f"{day}.md"
-            if log.is_file() and log.resolve() == log:
+            if log.is_file() and same_resolved_path(log):
                 # Receipts usually sit at the end. Include markers split across blocks.
                 with log.open("rb") as source:
                     end = source.seek(0, os.SEEK_END)
@@ -393,7 +455,7 @@ class ProjectMemory:
             if receipt and (recorded := self.existing_entry(receipt, today)):
                 return recorded
             log = self.memory / f"{today}.md"
-            if log.resolve() != log:
+            if not same_resolved_path(log):
                 raise OSError("Daily log must be stored inside the workspace memory directory.")
             marker = f"\n\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
             with log.open("ab") as file:
@@ -405,17 +467,23 @@ class ProjectMemory:
     def state_path(self, session_id):
         key = sha256(session_id.encode()).hexdigest()
         state = self.runtime / f"{key}.json"
-        if state.resolve() == state:
+        if same_resolved_path(state):
             return state
         return None
 
     def start_turn(self, state, receipt, step=None):
         self.runtime.mkdir(parents=True, exist_ok=True)
         ignore = self.runtime / ".gitignore"
-        if ignore.resolve() == ignore and not ignore.exists():
+        if same_resolved_path(ignore) and not ignore.exists():
             atomic_write(ignore, b"*\n")
         self.prune_state()
-        baseline = {"receipt": receipt, "before": self.fingerprint(), "step": step}
+        before = self.fingerprint()
+        baseline = {
+            "receipt": receipt,
+            "before": before,
+            "mode": self._last_scan_mode if before is not None else None,
+            "step": step,
+        }
         atomic_write(state, json.dumps(baseline).encode("utf-8"))
 
     def prune_state(self, max_age=timedelta(days=1)):
@@ -424,7 +492,7 @@ class ProjectMemory:
             if not re.fullmatch(r"[a-f0-9]{64}\.json", path.name):
                 continue
             try:
-                if path.resolve() == path and path.stat().st_mtime < cutoff:
+                if same_resolved_path(path) and path.stat().st_mtime < cutoff:
                     path.unlink(missing_ok=True)
             except OSError:
                 continue
@@ -433,25 +501,37 @@ class ProjectMemory:
     def read_state(state):
         try:
             baseline = json.loads(state.read_bytes())
-        except (FileNotFoundError, ValueError):
+        except (OSError, ValueError):
             return None
         if not isinstance(baseline, dict):
             return None
         receipt, before = baseline.get("receipt"), baseline.get("before")
         if not isinstance(receipt, str) or not RECEIPT_PATTERN.fullmatch(receipt):
             return None
-        if not isinstance(before, str) or not re.fullmatch(r"[a-f0-9]{64}", before):
+        if before is not None and (not isinstance(before, str) or not re.fullmatch(r"[a-f0-9]{64}", before)):
+            return None
+        mode = baseline.get("mode")
+        if mode is not None and mode not in ("git", "walk"):
             return None
         return baseline
 
     def finish_turn(self, state, baseline, can_continue, *, retain_on_continue=False):
         receipt = baseline["receipt"]
-        needs_log = (
+        before = baseline["before"]
+        if (
             can_continue
             and not baseline.get("pending")
+            and before is not None
             and not self.existing_entry(receipt, date.today())
-            and baseline["before"] != self.fingerprint()
-        )
+        ):
+            self._last_scan_mode = None
+            after = self.fingerprint()
+            expected_mode = baseline.get("mode")
+            current_mode = self._last_scan_mode
+            mode_compatible = expected_mode is None or current_mode is None or expected_mode == current_mode
+            needs_log = after is not None and mode_compatible and before != after
+        else:
+            needs_log = False
         # A slow scan may have overlapped the start of the next turn.
         if self.read_state(state) != baseline:
             return None
@@ -564,46 +644,82 @@ def handle_hook(event):
     return {}
 
 
+def parse_append_args(argv):
+    parser = argparse.ArgumentParser(prog="project_memory.py append")
+    parser.add_argument("markdown")
+    parser.add_argument("receipt", nargs="?")
+    parser.add_argument("--title")
+    parser.add_argument("--workspace", type=Path)
+
+    known_options = []
+    positionals = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == "--":
+            positionals.extend(argv[index + 1:])
+            break
+        if token in ("-h", "--help"):
+            parser.parse_args(["--help"])
+        if token in ("--title", "--workspace"):
+            if index + 1 >= len(argv):
+                parser.error(f"argument {token}: expected one argument")
+            # Pass as --opt=value so option values beginning with '-' are never misparsed as flags.
+            known_options.append(f"{token}={argv[index + 1]}")
+            index += 2
+            continue
+        if token.startswith(("--title=", "--workspace=")):
+            known_options.append(token)
+            index += 1
+            continue
+        positionals.append(token)
+        index += 1
+
+    # Insert '--' before positionals so Markdown starting with '- ' is not rejected by argparse.
+    args = parser.parse_args([*known_options, "--", *positionals])
+    if args.receipt is not None and not RECEIPT_PATTERN.fullmatch(args.receipt):
+        parser.error("Invalid turn receipt.")
+    return args
+
+
 def main():
     if len(sys.argv) == 1:
         try:
             output = handle_hook(json.load(sys.stdin.buffer))
-        except (OSError, ValueError):
+        except Exception:
             # An unavailable workspace or invalid hook input shouldn't interrupt the turn.
             output = {}
         print(json.dumps(output))
         return
 
     action = sys.argv[1]
-    options = argparse.ArgumentParser(prog=f"project_memory.py {action}")
-    options.add_argument("--workspace", type=Path)
     if action == "read":
+        options = argparse.ArgumentParser(prog="project_memory.py read")
+        options.add_argument("--workspace", type=Path)
         args = options.parse_args(sys.argv[2:])
-    elif action == "append" and len(sys.argv) >= 3:
-        options.add_argument("receipt", nargs="?")
-        options.add_argument("--title")
-        args = options.parse_args(sys.argv[3:])
-        if args.receipt is not None and not RECEIPT_PATTERN.fullmatch(args.receipt):
-            options.error("Invalid turn receipt.")
+    elif action == "append":
+        args = parse_append_args(sys.argv[2:])
     else:
         raise SystemExit(
             'Usage: project_memory.py read [--workspace path]\n'
             '       project_memory.py append "Markdown" [receipt] [--title task] [--workspace path]'
         )
-    cwd = Path.cwd().resolve()
-    workspace = args.workspace.resolve() if args.workspace else workspace_root(cwd)
+    try:
+        cwd = Path.cwd().resolve()
+        workspace = args.workspace.resolve() if args.workspace else workspace_root(cwd)
+    except (OSError, RuntimeError) as error:
+        raise SystemExit(str(error)) from error
     if not cwd.is_relative_to(workspace):
         raise SystemExit("Run the memory command from the selected workspace.")
     project = ProjectMemory(workspace)
     if not project.available():
         raise SystemExit("Project memory is unavailable for this workspace.")
     if action == "read":
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         print(project.read_memory())
         return
-    markdown = sys.argv[2]
     try:
-        log = project.append(markdown, args.receipt, args.title)
+        log = project.append(args.markdown, args.receipt, args.title)
     except OSError as error:
         raise SystemExit(str(error)) from error
     print(log.relative_to(project.root).as_posix())

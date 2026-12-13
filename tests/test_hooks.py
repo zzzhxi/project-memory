@@ -11,7 +11,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -584,14 +584,22 @@ class ProjectMemoryHooks(unittest.TestCase):
 
     def test_codex_install_uses_custom_home_and_matches_manifests(self):
         home = self.root / "Codex home"
-        with (
-            patch.dict(os.environ, CODEX_HOME=str(home)),
-            patch.object(sys, "argv", ["install.py", "codex"]),
-            patch("shutil.which", return_value="codex"),
-            patch("subprocess.run") as run,
-            patch("builtins.print"),
-        ):
-            runpy.run_path(str(REPO / "install.py"), run_name="__main__")
+        had_codex_home = "CODEX_HOME" in os.environ
+        previous_codex_home = os.environ.get("CODEX_HOME")
+        os.environ["CODEX_HOME"] = str(home)
+        try:
+            with (
+                patch.object(sys, "argv", ["install.py", "codex"]),
+                patch("shutil.which", return_value="codex"),
+                patch("subprocess.run") as run,
+                patch("builtins.print"),
+            ):
+                runpy.run_path(str(REPO / "install.py"), run_name="__main__")
+        finally:
+            if had_codex_home:
+                os.environ["CODEX_HOME"] = previous_codex_home
+            else:
+                os.environ.pop("CODEX_HOME", None)
         marketplace = home / "local-marketplaces" / "project-memory"
         self.assertTrue((marketplace / ".agents/plugins/marketplace.json").is_file())
         self.assertEqual([call.args[0] for call in run.call_args_list], [
@@ -642,6 +650,252 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertEqual(updated["some-other-hook"], unrelated["some-other-hook"])
         for event in ("SessionStart", "PreInvocation", "Stop"):
             self.assertEqual([h["command"] for h in updated["project-memory"][event]], [command])
+
+    def test_malformed_legacy_hooks_do_not_crash_or_disable_plugin(self):
+        legacy = self.workspace / ".workbuddy" / "project-memory.py"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text("# legacy\n", encoding="utf-8")
+        codex_hooks = self.workspace / ".codex" / "hooks.json"
+        codex_hooks.parent.mkdir(parents=True)
+        for config in (
+            [],
+            {"hooks": None},
+            {"hooks": {"SessionStart": None}},
+            {"hooks": {"SessionStart": [None, {"hooks": None}, {"hooks": [None, {"commandWindows": 123}]}]}},
+        ):
+            with self.subTest(config=config):
+                codex_hooks.write_text(json.dumps(config), encoding="utf-8")
+                start = self.codex("SessionStart")
+                self.assertIn("additionalContext", start["hookSpecificOutput"])
+                prompt = self.codex("UserPromptSubmit")
+                self.assertIn("additionalContext", prompt["hookSpecificOutput"])
+                self.assertEqual(self.codex("Stop"), {})
+
+        valid_legacy = {
+            "hooks": {
+                "SessionStart": [{"hooks": [{"commandWindows": ".workbuddy\\project-memory.py"}]}],
+            }
+        }
+        codex_hooks.write_text(json.dumps(valid_legacy), encoding="utf-8")
+        self.assertEqual(self.codex("SessionStart"), {})
+
+    def test_missing_home_environment_does_not_crash_hooks(self):
+        stripped_env = {
+            key: value for key, value in os.environ.items()
+            if key not in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH")
+        }
+        payloads = (
+            {"hook_event_name": "SessionStart", "cwd": str(self.workspace)},
+            {
+                "hookEventName": "SessionStart",
+                "cwd": str(self.child),
+                "workspacePaths": [str(self.workspace)],
+            },
+        )
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                proc = subprocess.run(
+                    [sys.executable, str(SCRIPT)],
+                    cwd=self.workspace,
+                    input=json.dumps(payload),
+                    capture_output=True,
+                    encoding="utf-8",
+                    env=stripped_env,
+                    check=True,
+                )
+                output = json.loads(proc.stdout)
+                self.assertTrue(output)
+
+    def test_fingerprint_skips_unreadable_entries_and_git_timeout_fails_open(self):
+        project = hooks.ProjectMemory(self.workspace)
+        good_file = self.workspace / "good.txt"
+        good_file.write_text("v1", encoding="utf-8")
+
+        class UnreadableEntry:
+            def __init__(self, path, *, error_on="stat"):
+                self.path = str(path)
+                self.name = path.name
+                self._error_on = error_on
+
+            def is_dir(self, follow_symlinks=False):
+                if self._error_on == "is_dir":
+                    raise PermissionError("blocked")
+                return False
+
+            def is_file(self, follow_symlinks=False):
+                return True
+
+            def stat(self, follow_symlinks=False):
+                raise FileNotFoundError("vanished")
+
+        real_scandir = os.scandir
+
+        class FakeScanner:
+            def __init__(self, items):
+                self._items = items
+
+            def __enter__(self):
+                return self._items
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_scandir(directory):
+            with real_scandir(directory) as scanner:
+                entries = list(scanner)
+            if Path(directory) == self.workspace:
+                entries.extend([
+                    UnreadableEntry(self.workspace / "blocked", error_on="is_dir"),
+                    UnreadableEntry(self.workspace / "vanished.txt", error_on="stat"),
+                ])
+            return FakeScanner(entries)
+
+        with patch.object(hooks.os, "scandir", side_effect=fake_scandir):
+            before = project.fingerprint()
+            self.assertIsNotNone(before)
+            good_file.write_text("v2", encoding="utf-8")
+            after = project.fingerprint()
+            self.assertNotEqual(before, after)
+
+        # Git timeout during Stop should not fall back to directory walk or report false positives.
+        self.git("init", "-q")
+        (self.workspace / ".gitignore").write_text("ignored.txt\n", encoding="ascii")
+        (self.workspace / "ignored.txt").write_text("ignored", encoding="ascii")
+        self.git("add", "--", ".gitignore", "good.txt")
+        state = project.state_path("timeout-stop")
+        project.start_turn(state, "a" * 32)
+        baseline = project.read_state(state)
+        self.assertEqual(baseline["mode"], "git")
+        with (
+            patch.object(hooks, "git_output", return_value=hooks.GIT_TIMEOUT),
+            patch.object(project, "scanned_paths", side_effect=AssertionError("unexpected walk")),
+        ):
+            self.assertIsNone(project.finish_turn(state, baseline, True))
+        self.assertFalse(state.exists())
+
+        # Git timeout during start_turn should store step, avoid re-running timeout in the same turn, and clean state.
+        ag_state = project.state_path("antigravity:timeout-start")
+        with patch.object(hooks, "git_output", return_value=hooks.GIT_TIMEOUT):
+            start_output = hooks.antigravity_hook({
+                "hookEventName": "PreInvocation",
+                "cwd": str(self.child),
+                "workspacePaths": [str(self.workspace)],
+                "conversationId": "timeout-start",
+                "invocationNum": 0,
+                "initialNumSteps": 3,
+            })
+            self.assertIn("injectSteps", start_output)
+            self.assertEqual(
+                hooks.antigravity_hook({
+                    "hookEventName": "PreInvocation",
+                    "cwd": str(self.child),
+                    "workspacePaths": [str(self.workspace)],
+                    "conversationId": "timeout-start",
+                    "invocationNum": 1,
+                    "initialNumSteps": 3,
+                }),
+                {},
+            )
+            self.assertEqual(
+                hooks.antigravity_hook({
+                    "hookEventName": "Stop",
+                    "cwd": str(self.child),
+                    "workspacePaths": [str(self.workspace)],
+                    "conversationId": "timeout-start",
+                    "fullyIdle": True,
+                    "terminationReason": "NO_TOOL_CALL",
+                }),
+                {},
+            )
+        self.assertFalse(ag_state.exists())
+
+        # Scan mode mismatch (start with git, stop with directory walk) should fail open without false positive.
+        mismatch_state = project.state_path("mode-mismatch")
+        project.start_turn(mismatch_state, "b" * 32)
+        mismatch_baseline = project.read_state(mismatch_state)
+        self.assertEqual(mismatch_baseline["mode"], "git")
+        with patch.object(hooks, "git_output", return_value=None):
+            self.assertIsNone(project.finish_turn(mismatch_state, mismatch_baseline, True))
+        self.assertFalse(mismatch_state.exists())
+
+    def test_append_cli_handles_help_leading_options_and_dash_markdown(self):
+        for flag in ("--help", "-h"):
+            with self.subTest(flag=flag):
+                proc = subprocess.run(
+                    [sys.executable, str(SCRIPT), "append", flag],
+                    cwd=self.workspace,
+                    capture_output=True,
+                    encoding="utf-8",
+                    check=True,
+                )
+                self.assertIn("usage:", proc.stdout.lower())
+        self.assertFalse(self.log.exists())
+
+        receipt_a = "a" * 32
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPT), "append",
+                "--workspace", str(self.workspace),
+                "--title", "- 前置短横标题",
+                "- 前置选项列表正文",
+                receipt_a,
+            ],
+            cwd=self.child,
+            capture_output=True,
+            check=True,
+        )
+        receipt_b = "b" * 32
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPT), "append",
+                f"--workspace={self.workspace}",
+                "--title=等号标题",
+                "--",
+                "--help",
+                receipt_b,
+            ],
+            cwd=self.child,
+            capture_output=True,
+            check=True,
+        )
+        log_text = self.log.read_text(encoding="utf-8")
+        self.assertIn("- 前置短横标题\n\n- 前置选项列表正文", log_text)
+        self.assertIn("等号标题\n\n--help", log_text)
+        self.assertIn(receipt_a, log_text)
+        self.assertIn(receipt_b, log_text)
+
+        missing = subprocess.run(
+            [sys.executable, str(SCRIPT), "append", "--title", "只有标题"],
+            cwd=self.workspace,
+            capture_output=True,
+            encoding="utf-8",
+        )
+        self.assertNotEqual(missing.returncode, 0)
+
+    def test_task_entry_normalizes_crlf_bare_time_and_multiline_title(self):
+        now = datetime(2026, 12, 13, 14, 30)
+        self.assertEqual(hooks.task_entry("## 标题\r\n正文", None, now), "## 14:30 标题\n\n正文")
+        self.assertEqual(hooks.task_entry("## 标题\r\n   ", None, now), "## 14:30 标题")
+        self.assertEqual(hooks.task_entry("## 15:00\n正文", None, now), "## 14:30\n\n正文")
+        self.assertEqual(hooks.task_entry("## 2026-12-09\n正文", None, now), "## 14:30\n\n正文")
+        self.assertEqual(hooks.task_entry("## 2026-12-09 15:00\n正文", None, now), "## 14:30\n\n正文")
+        self.assertEqual(
+            hooks.task_entry("## 15:00-16:00 复盘\n正文", None, now),
+            "## 14:30 15:00-16:00 复盘\n\n正文",
+        )
+        self.assertEqual(hooks.task_entry("正文", "第一行\n  第二行 ", now), "## 14:30 第一行 第二行\n\n正文")
+        self.assertEqual(hooks.task_entry("正文", "   \t ", now), "## 14:30\n\n正文")
+
+    def test_read_tolerates_invalid_utf8_bytes(self):
+        self.memory.mkdir(parents=True)
+        (self.memory / "MEMORY.md").write_bytes("长期约定：".encode("utf-8") + b"\xff\xfe" + "有效内容".encode("utf-8"))
+        self.log.write_bytes("## 10:00 日志标题\n\n".encode("utf-8") + b"\xff\xfe" + "正文记录".encode("utf-8"))
+        text = self.read()
+        self.assertIn("长期约定：", text)
+        self.assertIn("有效内容", text)
+        self.assertIn("日志标题", text)
+        self.assertIn("正文记录", text)
+        self.assertIn("\ufffd", text)
 
 
 if __name__ == "__main__":
