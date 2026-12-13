@@ -897,6 +897,245 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn("正文记录", text)
         self.assertIn("\ufffd", text)
 
+    def test_session_overview_shared_read_budget_older_titles_and_truncation_notice(self):
+        empty_policy = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("记忆概况：暂无长期笔记或日期日志。", empty_policy)
+        self.assertFalse(self.memory.exists())
+
+        self.memory.mkdir(parents=True)
+        (self.memory / "MEMORY.md").write_text("约" * 3005, encoding="utf-8")
+        today = date.today()
+        (self.memory / f"{today}.md").write_text("## 18:10 今日短记录\n\n- 仅二十余字。\n", encoding="utf-8")
+        long_previous = (
+            "## 09:00 昨日上午任务\n\n- 保留在共享预算内：" + "甲" * 700 + "\n\n"
+            "## 16:00 昨日下午任务\n\n- 下午详情：" + "乙" * 1300 + "\n"
+        )
+        self.assertGreater(len(long_previous), 1800)
+        (self.memory / f"{today - timedelta(days=1)}.md").write_text(long_previous, encoding="utf-8")
+        fence = "\x60" * 3
+        (self.memory / f"{today - timedelta(days=3)}.md").write_text(
+            f"## 10:00\n\n- 纯时间无标题\n\n{fence}md\n## 代码块伪标题\n{fence}\n\n## 14:20 更早有效任务\n\n- 内容\n",
+            encoding="utf-8",
+        )
+
+        policy = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(policy.count("--workspace"), 2)
+        self.assertIn("长期笔记已建立，日期日志 3 篇", policy)
+        self.assertIn(f"{today} 18:10 今日短记录", policy)
+        self.assertIn(f"{today - timedelta(days=1)} 16:00 昨日下午任务", policy)
+        self.assertNotIn("代码块伪标题", policy)
+
+        loaded = self.read()
+        self.assertIn(hooks.SUMMARY_TRUNCATION, loaded)
+        self.assertIn("09:00 昨日上午任务", loaded)
+        self.assertIn("保留在共享预算内", loaded)
+        self.assertIn("### 更早任务标题\n- " + f"{today - timedelta(days=3)} 14:20 更早有效任务", loaded)
+        self.assertNotIn("代码块伪标题", loaded)
+        self.assertNotIn("10:00\n", loaded.split("### 更早任务标题", 1)[1])
+
+    def test_open_items_track_and_resolve_across_logs(self):
+        self.memory.mkdir(parents=True)
+        today = date.today()
+        fence = "\x60" * 3
+        (self.memory / f"{today - timedelta(days=35)}.md").write_text(
+            "## 10:00 旧版本\n\n- 待办：超过三十天不计入\n", encoding="utf-8",
+        )
+        (self.memory / f"{today - timedelta(days=2)}.md").write_text(
+            "## 11:00 发布检查\n\n"
+            "- 待办：验证新会话 Hook 加载\n"
+            "  - **待办**：补充归档冲突测试。\n"
+            f"{fence}md\n- 待办：代码块示例不计入\n{fence}\n",
+            encoding="utf-8",
+        )
+        policy = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("未完成事项 2 项", policy)
+        before_done = self.read()
+        open_section = before_done.split("### 未完成事项", 1)[1]
+        self.assertIn("验证新会话 Hook 加载", open_section)
+        self.assertIn("补充归档冲突测试。", open_section)
+        self.assertNotIn("超过三十天不计入", open_section)
+        self.assertNotIn("代码块示例不计入", open_section)
+
+        self.append("## 核对完成\n\n- 已完成：验证新会话 Hook 加载。")
+        after_done = self.read()
+        self.assertNotIn("验证新会话 Hook 加载", after_done.split("### 未完成事项", 1)[1])
+        self.assertIn("补充归档冲突测试。", after_done.split("### 未完成事项", 1)[1])
+
+    def test_append_file_and_stdin_preserve_quotes_backticks_and_clean_runtime_drafts(self):
+        policy = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        prompt = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
+        receipt = RECEIPT.search(prompt).group()
+        runtime = self.workspace / ".workbuddy" / ".hook-state"
+        draft = runtime / f"{receipt}.md"
+        tricky = '## 修复导出转义\n\n- 参数 `"a b"` 与 `src/a.py`、`n、$HOME 原样保留。\n'
+        draft.write_text(tricky, encoding="utf-8")
+        (self.workspace / "changed.txt").write_text("work", encoding="utf-8")
+
+        _, append_line = (line.split("：", 1)[1] for line in policy.splitlines() if "--workspace" in line)
+        relative_draft = f".workbuddy/.hook-state/{receipt}.md"
+        command_line = append_line.replace("'日志正文'", f"'--file' '{relative_draft}' '{receipt}'")
+        if os.name == "nt":
+            encoded = base64.b64encode(command_line.encode("utf-16le")).decode()
+            args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+        else:
+            args = ["sh", "-c", command_line]
+        subprocess.run(args, cwd=self.child, check=True, capture_output=True)
+
+        self.assertFalse(draft.exists())
+        self.assertEqual(self.codex("Stop"), {})
+        saved = self.log.read_text(encoding="utf-8")
+        self.assertIn('参数 `"a b"` 与 `src/a.py`、`n、$HOME 原样保留。', saved)
+
+        external = self.root / "external-note.md"
+        external.write_text("- 外部草稿文件保留", encoding="utf-8")
+        subprocess.run(
+            [sys.executable, str(SCRIPT), "append", "--file", str(external), "--workspace", str(self.workspace)],
+            cwd=self.child, check=True, capture_output=True,
+        )
+        self.assertTrue(external.exists())
+
+        receipt_stdin = "c" * 32
+        subprocess.run(
+            [sys.executable, str(SCRIPT), "append", "--stdin", receipt_stdin, "--title", "标准输入"],
+            cwd=self.workspace, input="通过 stdin 写入中文与 `反引号`".encode("utf-8"),
+            check=True, capture_output=True,
+        )
+        saved = self.log.read_text(encoding="utf-8")
+        self.assertIn("外部草稿文件保留", saved)
+        self.assertIn("标准输入\n\n通过 stdin 写入中文与 `反引号`", saved)
+        self.assertIn(receipt_stdin, saved)
+
+        stale_draft = runtime / ("d" * 32 + ".md")
+        named_draft = runtime / "draft-temp.md"
+        stale_draft.write_text("stale", encoding="utf-8")
+        named_draft.write_text("stale", encoding="utf-8")
+        old = time.time() - 2 * 24 * 3600
+        os.utime(stale_draft, (old, old))
+        os.utime(named_draft, (old, old))
+        self.codex("UserPromptSubmit", turn_id="next-turn")
+        self.assertFalse(stale_draft.exists())
+        self.assertFalse(named_draft.exists())
+
+        for bad_args in (
+            ["append", "--file", str(external), "--stdin"],
+            ["append", "--stdin", "多余正文", "e" * 32],
+            ["append", "--file", str(self.workspace)],
+        ):
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT), *bad_args], cwd=self.workspace, capture_output=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+
+    def test_search_matches_across_memory_and_archive_with_since_and_dash_terms(self):
+        self.memory.mkdir(parents=True)
+        today = date.today()
+        receipt = "f" * 32
+        (self.memory / "MEMORY.md").write_text("- 架构约定：保留 `--git-common-dir` 评估记录\n", encoding="utf-8")
+        (self.memory / f"{today}.md").write_text(
+            f"## 15:00 参数检索\n\n- 支持检索 `--git-common-dir` 与大小写 Hook\n\n<!-- project-memory-turn:{receipt} -->\n",
+            encoding="utf-8",
+        )
+        archive = self.memory / "archive"
+        archive.mkdir()
+        old_day = today - timedelta(days=40)
+        (archive / f"{old_day}.md").write_text("## 09:30 早期归档\n\n- 记录 `--git-common-dir` 历史讨论\n", encoding="utf-8")
+
+        def run_search(*extra):
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "search", *extra, "--workspace", str(self.workspace)],
+                cwd=self.child, capture_output=True, encoding="utf-8", check=True,
+            ).stdout
+
+        hit = run_search("--git-common-dir")
+        self.assertIn("### MEMORY.md", hit)
+        self.assertIn(f"### {today}.md", hit)
+        self.assertIn("[15:00 参数检索]", hit)
+        self.assertIn(f"### archive/{old_day}.md", hit)
+
+        recent_only = run_search("--since", str(today - timedelta(days=5)), "--git-common-dir")
+        self.assertIn("### MEMORY.md", recent_only)
+        self.assertIn(f"### {today}.md", recent_only)
+        self.assertNotIn(f"archive/{old_day}.md", recent_only)
+
+        self.assertIn("未在项目记忆和归档中找到", run_search(receipt))
+
+    def test_archive_moves_expired_logs_without_overwriting_existing_archives(self):
+        self.memory.mkdir(parents=True)
+        today = date.today()
+        expired = today - timedelta(days=35)
+        recent = today - timedelta(days=3)
+        (self.memory / f"{expired}.md").write_bytes(b"expired raw bytes")
+        (self.memory / f"{recent}.md").write_bytes(b"recent raw bytes")
+
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "archive", "--workspace", str(self.workspace)],
+            cwd=self.child, capture_output=True, encoding="utf-8", check=True,
+        )
+        self.assertIn(f"{expired}.md", proc.stdout)
+        self.assertFalse((self.memory / f"{expired}.md").exists())
+        self.assertEqual((self.memory / "archive" / f"{expired}.md").read_bytes(), b"expired raw bytes")
+        self.assertTrue((self.memory / f"{recent}.md").exists())
+
+        (self.memory / f"{expired}.md").write_bytes(b"conflicting bytes")
+        conflict = subprocess.run(
+            [sys.executable, str(SCRIPT), "archive"],
+            cwd=self.workspace, capture_output=True, encoding="utf-8",
+        )
+        self.assertNotEqual(conflict.returncode, 0)
+        self.assertEqual((self.memory / "archive" / f"{expired}.md").read_bytes(), b"expired raw bytes")
+        self.assertEqual((self.memory / f"{expired}.md").read_bytes(), b"conflicting bytes")
+
+    def test_status_reports_workspace_health_git_worktree_and_walk_limit_fails_open(self):
+        def run_status(cwd=None, workspace=None):
+            cmd = [sys.executable, str(SCRIPT), "status"]
+            if workspace:
+                cmd.extend(("--workspace", str(workspace)))
+            return subprocess.run(
+                cmd, cwd=cwd or self.workspace, capture_output=True, encoding="utf-8", check=True,
+            ).stdout
+
+        initial = run_status()
+        self.assertIn("状态：已启用", initial)
+        self.assertIn("长期笔记：未建立", initial)
+        self.assertFalse((self.workspace / ".workbuddy").exists())
+
+        for limit_patch in (
+            patch.object(hooks, "WALK_ENTRY_LIMIT", 1),
+            patch.object(hooks, "WALK_TIME_LIMIT", -1),
+        ):
+            (self.workspace / "a.txt").write_text("1", encoding="utf-8")
+            (self.workspace / "b.txt").write_text("2", encoding="utf-8")
+            project = hooks.ProjectMemory(self.workspace)
+            state = project.state_path("walk-limit")
+            with limit_patch:
+                self.assertIsNone(project.fingerprint())
+                project.start_turn(state, "a" * 32)
+                (self.workspace / "a.txt").write_text("changed", encoding="utf-8")
+                self.assertIsNone(project.finish_turn(state, project.read_state(state), True))
+            self.assertFalse(state.exists())
+
+        disabled = self.workspace / ".workbuddy" / "memory.disabled"
+        disabled.parent.mkdir(parents=True, exist_ok=True)
+        disabled.write_text("", encoding="utf-8")
+        self.assertIn("状态：已暂停", run_status())
+        disabled.unlink()
+
+        self.git("init", "-q")
+        self.assertIn("记忆目录未被忽略", run_status())
+        (self.workspace / ".gitignore").write_text(".workbuddy/memory/\n", encoding="utf-8")
+        self.assertIn("记忆目录已被忽略", run_status())
+
+        self.git("config", "user.email", "test@example.com")
+        self.git("config", "user.name", "Test")
+        self.git("add", ".gitignore")
+        self.git("commit", "-q", "-m", "init")
+        linked = self.root / "linked-worktree"
+        self.git("worktree", "add", "-q", "-b", "wt", str(linked))
+        self.addCleanup(lambda: subprocess.run(
+            ["git", "worktree", "remove", "--force", str(linked)], cwd=self.workspace, capture_output=True,
+        ))
+        self.assertIn("独立 Git worktree", run_status(cwd=linked))
+
 
 if __name__ == "__main__":
     unittest.main()

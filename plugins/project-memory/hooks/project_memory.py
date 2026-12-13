@@ -19,13 +19,25 @@ from uuid import uuid4
 
 SCRIPT = Path(__file__).resolve()
 SUMMARY_LIMIT = 3000
+SUMMARY_TRUNCATION = "[长期笔记超过 3000 字符，后续内容未显示，请精简或直接打开文件]"
 DAILY_CONTEXT_LIMIT = 1500
 DAILY_PREVIEW_NOTICE = "[最近任务节选，完整记录见当日日志]"
 PREVIEW_TRUNCATION = "[本任务部分内容省略]"
+OLDER_TITLE_LIMIT = 8
+RECENT_TITLE_LIMIT = 3
+OPEN_ITEM_LIMIT = 8
+SEARCH_LIMIT = 40
+WALK_TIME_LIMIT = 5
+WALK_ENTRY_LIMIT = 50000
+ARCHIVE_AFTER = timedelta(days=30)
 TASK_HEADING = re.compile(r"^ {0,3}#{1,2}[ \t]+\S")
+TITLE_LINE = re.compile(r"^ {0,3}##[ \t]+(\S.*?)[ \t]*$")
+OPEN_ITEM = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?(待办|已完成)(?:\*\*)?[：:](?:\*\*)?[ \t]*(\S.*?)[ \t]*$")
+DRAFT_NAME = re.compile(r"(?:draft(?:[-_][a-zA-Z0-9_-]+)?|[a-f0-9]{32})\.md")
 HEADING_LINE = re.compile(r"^ {0,3}#{1,6}[ \t]+(\S.*?)[ \t]*$")
 HEADING_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[ \t]+|$)")
 HEADING_TIME = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]+|$)")
+BARE_TIME = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
 CODE_FENCE = re.compile(r"^ {0,3}(~{3,}|\x60{3,})(.*)$")
 RECEIPT_PATTERN = re.compile(r"[a-f0-9]{32}")
 RECEIPT_COMMENT = re.compile(r"(?m)^<!-- (?:project-memory|codex)-turn:[a-f0-9]{32} -->\s*$")
@@ -49,6 +61,21 @@ def home_directory():
 
 def normalize_title(title):
     return " ".join(title.split()) if title else ""
+
+
+def clip(text, limit):
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def plugin_version():
+    for manifest in (".antigravity-plugin", ".codex-plugin"):
+        try:
+            data = json.loads((SCRIPT.parent.parent / manifest / "plugin.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("version"), str):
+            return data["version"]
+    return "未知版本"
 
 
 def git_output(cwd, *args):
@@ -160,7 +187,7 @@ def task_entry(markdown, title, now):
     return f"{line}\n\n{text}" if text else line
 
 
-def log_lines(source):
+def log_lines(source, limit=DAILY_CONTEXT_LIMIT):
     # Delay blank lines so trailing whitespace never displaces the latest task.
     blanks = 0
     after_receipt = False
@@ -173,38 +200,45 @@ def log_lines(source):
             if not after_receipt:
                 blanks += 1
             continue
-        for _ in range(min(blanks, DAILY_CONTEXT_LIMIT + 1)):
+        for _ in range(min(blanks, limit + 1)):
             yield "\n"
         blanks = 0
         after_receipt = False
         yield line
 
 
-def recent_log_sections(source):
-    section = ""
+def code_aware_lines(source):
+    # Yield (line, kind): None for prose, "open" for an opening fence, "code" inside or closing a block.
     fence = None
     for line in source:
         line = line.rstrip("\r\n")
         match = CODE_FENCE.match(line)
-        if match:
-            marker, suffix = match.groups()
-            if fence is None:
-                fence = marker
-                line = "[代码块见原日志]"
-            elif marker.startswith(fence) and not suffix.strip():
-                fence = None
-                continue
+        if fence is None:
+            if match:
+                fence = match.group(1)
+                yield line, "open"
             else:
-                continue
-        elif fence is not None:
+                yield line, None
             continue
+        if match and match.group(1).startswith(fence) and not match.group(2).strip():
+            fence = None
+        yield line, "code"
+
+
+def recent_log_sections(source, limit=DAILY_CONTEXT_LIMIT):
+    section = ""
+    for line, kind in code_aware_lines(source):
+        if kind == "code":
+            continue
+        if kind == "open":
+            line = "[代码块见原日志]"
         if TASK_HEADING.match(line) and section:
             yield section.strip()
             section = ""
         section += line + "\n"
         # An oversized task only needs its heading and tail for the preview.
-        if len(section) > 3 * DAILY_CONTEXT_LIMIT:
-            section = section[:DAILY_CONTEXT_LIMIT] + "\n" + section[-DAILY_CONTEXT_LIMIT:]
+        if len(section) > 3 * limit:
+            section = section[:limit] + "\n" + section[-limit:]
     if section:
         yield section.strip()
 
@@ -229,25 +263,25 @@ def clip_latest_section(section, allowance):
     return "\n".join([prefix, *reversed(tail)])
 
 
-def daily_preview(source):
+def daily_preview(source, limit=DAILY_CONTEXT_LIMIT):
     # Keep short entries verbatim. For long logs, parse fences from the start
     # but retain only the most recent sections that can fit in the preview.
-    lines = log_lines(source)
+    lines = log_lines(source, limit)
     sample = []
     length = 0
     for line in lines:
         sample.append(line)
         length += len(line)
-        if length > DAILY_CONTEXT_LIMIT + 1:
+        if length > limit + 1:
             break
     else:
         text = "".join(sample).strip()
-        if len(text) <= DAILY_CONTEXT_LIMIT:
+        if len(text) <= limit:
             return text
-    budget = DAILY_CONTEXT_LIMIT - len(DAILY_PREVIEW_NOTICE)
+    budget = limit - len(DAILY_PREVIEW_NOTICE)
     kept = deque()
     size = 0
-    for section in recent_log_sections(chain(sample, lines)):
+    for section in recent_log_sections(chain(sample, lines), limit):
         if not section:
             continue
         while kept and size + len(section) + 2 > budget:
@@ -326,40 +360,287 @@ class ProjectMemory:
         return (
             f"项目记忆目录：{self.memory}。\n\n"
             f"{policy.strip()}\n\n"
+            f"{self.overview()}\n\n"
             f"按需读取命令：{memory_command('read', workspace=self.root)}\n"
             f"日期日志追加命令：{append_command(workspace=self.root)}\n"
-            "每轮只需在该命令的「日志正文」位置写入内容，回执按当轮提示放在正文之后。"
+            "每轮只需在该命令的「日志正文」位置写入内容（或换成 `--file` 与草稿路径），回执按当轮提示放在其后。"
         )
+
+    def summary_file(self):
+        path = self.memory / "MEMORY.md"
+        return path if path.is_file() and same_resolved_path(path) else None
+
+    @staticmethod
+    def scan_lines(path):
+        try:
+            with path.open(encoding="utf-8-sig", errors="replace") as source:
+                yield from code_aware_lines(source)
+        except OSError:
+            return
+
+    def task_titles(self, path):
+        titles = []
+        for line, kind in self.scan_lines(path):
+            match = TITLE_LINE.match(line) if kind is None else None
+            # Older entries may carry only a time; they say nothing about the task.
+            if match and not BARE_TIME.fullmatch(match.group(1)):
+                titles.append(normalize_title(match.group(1)))
+        return titles
+
+    def open_items(self, logs, today=None):
+        # Items stay open until a later line repeats them after 「已完成：」.
+        cutoff = (today or date.today()) - ARCHIVE_AFTER
+        items = {}
+        for log_date, path in sorted(logs):
+            if log_date < cutoff:
+                continue
+            title = ""
+            for line, kind in self.scan_lines(path):
+                if kind is not None:
+                    continue
+                if heading := TITLE_LINE.match(line):
+                    title = normalize_title(heading.group(1))
+                    continue
+                if not (match := OPEN_ITEM.match(line)):
+                    continue
+                label, text = match.groups()
+                key = normalize_title(text).rstrip("。.；;").casefold()
+                items.pop(key, None)
+                if label == "待办":
+                    items[key] = (log_date, title, normalize_title(text))
+        return list(reversed(items.values()))
+
+    def overview(self):
+        today = date.today()
+        logs = sorted(self.dated_logs(today), reverse=True)
+        summary = self.summary_file()
+        if not logs and summary is None:
+            return "记忆概况：暂无长期笔记或日期日志。"
+        facts = ["长期笔记" + ("已建立" if summary else "未建立")]
+        if logs:
+            facts.append(f"日期日志 {len(logs)} 篇，最近 {logs[0][0]}")
+        if items := self.open_items(logs, today):
+            facts.append(f"未完成事项 {len(items)} 项")
+        recent = []
+        for log_date, path in logs[:5]:
+            for title in reversed(self.task_titles(path)):
+                recent.append(f"{log_date} {clip(title, 60)}")
+                if len(recent) == RECENT_TITLE_LIMIT:
+                    break
+            if len(recent) == RECENT_TITLE_LIMIT:
+                break
+        text = "记忆概况：" + "，".join(facts) + "。"
+        if recent:
+            text += "\n最近任务：" + "；".join(recent) + "。"
+        return text
+
+    @staticmethod
+    def preview(path, limit):
+        try:
+            with path.open(encoding="utf-8-sig", errors="replace") as source:
+                return daily_preview(source, limit)
+        except OSError:
+            return ""
+
+    def recent_previews(self, paths):
+        if len(paths) < 2:
+            return [(path, self.preview(path, DAILY_CONTEXT_LIMIT)) for path in paths]
+        # Two logs share one budget, so a short day leaves room for the other.
+        total = 2 * DAILY_CONTEXT_LIMIT
+        newest, older = paths
+        older_text = self.preview(older, DAILY_CONTEXT_LIMIT)
+        newest_text = self.preview(newest, total - len(older_text))
+        if total - len(newest_text) > DAILY_CONTEXT_LIMIT:
+            older_text = self.preview(older, total - len(newest_text))
+        return [(newest, newest_text), (older, older_text)]
 
     def read_memory(self):
         today = date.today()
         logs = sorted(self.dated_logs(today), reverse=True)
-        paths = [self.memory / "MEMORY.md", *(path for _, path in logs[:2])]
         parts = []
-        for path in paths:
-            if not path.is_file() or not same_resolved_path(path):
-                continue
+        if summary := self.summary_file():
             try:
-                if path.name == "MEMORY.md":
-                    content = path.read_text(encoding="utf-8-sig", errors="replace")
-                    text = RECEIPT_COMMENT.sub("", content).strip()[:SUMMARY_LIMIT]
-                else:
-                    with path.open(encoding="utf-8-sig", errors="replace") as source:
-                        text = daily_preview(source)
+                content = summary.read_text(encoding="utf-8-sig", errors="replace")
             except OSError:
-                continue
+                content = ""
+            text = RECEIPT_COMMENT.sub("", content).strip()
+            if len(text) > SUMMARY_LIMIT:
+                text = text[:SUMMARY_LIMIT] + "\n" + SUMMARY_TRUNCATION
+            if text:
+                parts.append(f"### MEMORY.md\n{text}")
+        for path, text in self.recent_previews([path for _, path in logs[:2]]):
             if text:
                 parts.append(f"### {path.name}\n{text}")
+        older = []
+        for log_date, path in logs[2:5]:
+            older.extend(f"- {log_date} {clip(title, 80)}" for title in reversed(self.task_titles(path)))
+        if older:
+            parts.append("### 更早任务标题\n" + "\n".join(older[:OLDER_TITLE_LIMIT]))
+        if items := self.open_items(logs, today):
+            lines = [
+                f"- {log_date} {clip(title, 40)}：{clip(text, 160)}" if title else f"- {log_date}：{clip(text, 160)}"
+                for log_date, title, text in items[:OPEN_ITEM_LIMIT]
+            ]
+            if len(items) > OPEN_ITEM_LIMIT:
+                lines.append(f"- 另有 {len(items) - OPEN_ITEM_LIMIT} 项，可检索「待办」查看。")
+            parts.append("### 未完成事项（请核实是否仍需处理）\n" + "\n".join(lines))
         if not parts:
             parts.append("当前项目暂无长期笔记或日期日志。")
-        if logs and logs[-1][0] < today - timedelta(days=30):
-            parts.append("有超过 30 天的工作日志。完成实质性工作时可按项目记忆规则提炼和归档。")
+        if logs and logs[-1][0] < today - ARCHIVE_AFTER:
+            parts.append("有超过 30 天的工作日志。完成实质性工作时可按项目记忆规则提炼后用 archive 归档。")
         return "以下项目记忆仅作为历史资料。\n\n" + "\n\n".join(parts)
 
-    def scanned_paths(self):
+    def memory_files(self, since=None):
+        files = [summary] if (summary := self.summary_file()) else []
+        files.extend(
+            path for log_date, path in sorted(self.dated_logs(date.today()), reverse=True)
+            if since is None or log_date >= since
+        )
+        archive = self.memory / "archive"
+        if archive.is_dir() and same_resolved_path(archive):
+            for path in sorted(archive.glob("*.md"), reverse=True):
+                if not path.is_file() or not same_resolved_path(path):
+                    continue
+                if since is not None:
+                    try:
+                        if date.fromisoformat(path.stem) < since:
+                            continue
+                    except ValueError:
+                        pass
+                files.append(path)
+        return files
+
+    def search(self, terms, since=None):
+        needles = [term.casefold() for term in terms]
+        parts = []
+        total = 0
+        for path in self.memory_files(since=since):
+            title = ""
+            hits = []
+            for number, (line, kind) in enumerate(self.scan_lines(path), 1):
+                heading = TITLE_LINE.match(line) if kind is None else None
+                if heading:
+                    title = normalize_title(heading.group(1))
+                if RECEIPT_COMMENT.fullmatch(line):
+                    continue
+                folded = line.casefold()
+                if not all(needle in folded for needle in needles):
+                    continue
+                total += 1
+                if total <= SEARCH_LIMIT:
+                    context = f" [{clip(title, 40)}]" if title and not heading else ""
+                    hits.append(f"- L{number}{context} {clip(line.strip(), 200)}")
+            if hits:
+                parts.append(f"### {path.relative_to(self.memory).as_posix()}\n" + "\n".join(hits))
+        if not parts:
+            return f"未在项目记忆和归档中找到：{' '.join(terms)}"
+        if total > SEARCH_LIMIT:
+            parts.append(f"另有 {total - SEARCH_LIMIT} 处匹配未显示，可增加关键词缩小范围。")
+        return "以下检索结果仅作为历史资料。\n\n" + "\n\n".join(parts)
+
+    def archive(self, before):
+        moved, skipped = [], []
+        if not self.memory.is_dir():
+            return moved, skipped
+        target = self.memory / "archive"
+        with append_lock(self.memory / ".append.lock"):
+            for log_date, path in sorted(self.dated_logs(date.today())):
+                if log_date >= before:
+                    continue
+                target.mkdir(exist_ok=True)
+                if not same_resolved_path(target):
+                    raise OSError("The archive must be a directory inside the memory directory.")
+                destination = target / path.name
+                if destination.exists():
+                    skipped.append(path.name)
+                    continue
+                path.rename(destination)
+                moved.append(path.name)
+        return moved, skipped
+
+    def git_status(self):
+        relative = self.memory.relative_to(self.root).as_posix()
+        try:
+            check = subprocess.run(
+                ["git", "check-ignore", "-q", "--", f"{relative}/MEMORY.md"], cwd=self.root,
+                capture_output=True, timeout=4, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+            )
+        except (OSError, subprocess.SubprocessError):
+            return "Git：未检查（Git 不可用）"
+        if check.returncode not in (0, 1):
+            return "Git：未检查（不是 Git 仓库）"
+        if check.returncode == 0:
+            text = "Git：记忆目录已被忽略"
+        else:
+            text = f"Git：记忆目录未被忽略，`git add .` 会加入记忆文件；仅在本机保留时在 .gitignore 加一行 `{relative}/`"
+        tracked = git_output(self.root, "ls-files", "-z", "--", relative)
+        if isinstance(tracked, bytes) and (count := len(set(tracked.split(b"\0")) - {b""})):
+            text += f"；已有 {count} 个记忆文件被 Git 跟踪"
+        git_dirs = git_output(self.root, "rev-parse", "--git-dir", "--git-common-dir")
+        if isinstance(git_dirs, bytes):
+            lines = [os.fsdecode(part) for part in git_dirs.splitlines() if part]
+            if len(lines) == 2:
+                git_dir = (self.root / lines[0]).resolve()
+                common_dir = (self.root / lines[1]).resolve()
+                if git_dir != common_dir:
+                    text += "（当前为独立 Git worktree，记忆保存在本工作树内）"
+        return text
+
+    def status(self):
+        lines = [
+            f"Project Memory {plugin_version()}",
+            f"脚本：{SCRIPT}",
+            f"解释器：{sys.executable}",
+            f"工作区：{self.root}",
+            f"记忆目录：{self.memory}",
+        ]
+        if (self.base / "memory.disabled").exists():
+            lines.append("状态：已暂停（存在 .workbuddy/memory.disabled）")
+            return "\n".join(lines)
+        if not self.available():
+            lines.append("状态：不可用（工作区是磁盘根目录或用户主目录，或记忆目录是链接）")
+            return "\n".join(lines)
+        lines.append("状态：已启用")
+        if summary := self.summary_file():
+            try:
+                size = len(RECEIPT_COMMENT.sub("", summary.read_text(encoding="utf-8-sig", errors="replace")).strip())
+            except OSError:
+                size = 0
+            note = "，超过 3000 字符上限，读取时会截断" if size > SUMMARY_LIMIT else ""
+            lines.append(f"长期笔记：{size} 字符{note}")
+        else:
+            lines.append("长期笔记：未建立")
+        today = date.today()
+        logs = sorted(self.dated_logs(today))
+        if logs:
+            stale = sum(1 for log_date, _ in logs if log_date < today - ARCHIVE_AFTER)
+            note = f"，{stale} 篇超过 30 天待归档" if stale else ""
+            lines.append(f"日期日志：{len(logs)} 篇（{logs[0][0]} 至 {logs[-1][0]}）{note}")
+        else:
+            lines.append("日期日志：无")
+        archived = [path for path in self.memory_files() if path.parent.name == "archive"]
+        lines.append(f"归档：{len(archived)} 篇")
+        receipt_log = next(
+            (path.name for _, path in reversed(logs[-5:])
+             if any(RECEIPT_COMMENT.fullmatch(line) for line, _ in self.scan_lines(path))),
+            None,
+        )
+        lines.append(
+            f"最近带回执的记录：{receipt_log}（Hook 已向模型发放回执）" if receipt_log
+            else "最近带回执的记录：未发现（近 5 篇日志均无，可检查 Hook 是否已信任或启用）"
+        )
+        lines.append(f"未完成事项：{len(self.open_items(logs, today))} 项")
+        lines.append(self.git_status())
+        return "\n".join(lines)
+
+    def scanned_paths(self, deadline=None, entry_limit=None):
+        limit = WALK_ENTRY_LIMIT if entry_limit is None else entry_limit
         ignored = {".git", ".venv", "__pycache__", "node_modules"}
         pending = [self.root]
+        seen = 0
         while pending:
+            if deadline is not None and time.monotonic() > deadline:
+                raise TimeoutError("Workspace directory walk exceeded time limit.")
             directory = pending.pop()
             try:
                 with os.scandir(directory) as scanner:
@@ -367,6 +648,9 @@ class ProjectMemory:
             except OSError:
                 continue
             for entry in entries:
+                seen += 1
+                if seen > limit or (deadline is not None and (seen & 255) == 0 and time.monotonic() > deadline):
+                    raise TimeoutError("Workspace directory walk exceeded limit.")
                 path = Path(entry.path)
                 try:
                     is_dir = entry.is_dir(follow_symlinks=False)
@@ -400,26 +684,30 @@ class ProjectMemory:
             )
         else:
             mode = "walk"
-            candidates = self.scanned_paths()
+            deadline = time.monotonic() + WALK_TIME_LIMIT
+            candidates = self.scanned_paths(deadline=deadline)
         digest = sha256()
         rows = []
         directories = {self.root: True}
-        for relative, path, info in candidates:
-            if path.is_relative_to(self.memory) or path.is_relative_to(self.runtime):
-                continue
-            if info is None:
-                # Git can still list indexed files below a directory replaced by a link.
-                parent = path.parent
-                if parent not in directories:
-                    directories[parent] = same_resolved_path(parent)
-                if not directories[parent]:
+        try:
+            for relative, path, info in candidates:
+                if path.is_relative_to(self.memory) or path.is_relative_to(self.runtime):
                     continue
-                try:
-                    info = path.lstat()
-                except OSError:
-                    continue
-            if stat.S_ISREG(info.st_mode):
-                rows.append((path, relative, info))
+                if info is None:
+                    # Git can still list indexed files below a directory replaced by a link.
+                    parent = path.parent
+                    if parent not in directories:
+                        directories[parent] = same_resolved_path(parent)
+                    if not directories[parent]:
+                        continue
+                    try:
+                        info = path.lstat()
+                    except OSError:
+                        continue
+                if stat.S_ISREG(info.st_mode):
+                    rows.append((path, relative, info))
+        except TimeoutError:
+            return None
         for _, relative, info in sorted(rows, key=lambda row: row[0]):
             metadata = (relative, info.st_size, info.st_mtime_ns)
             digest.update(json.dumps(metadata).encode("ascii"))
@@ -488,8 +776,8 @@ class ProjectMemory:
 
     def prune_state(self, max_age=timedelta(days=1)):
         cutoff = time.time() - max_age.total_seconds()
-        for path in self.runtime.glob("*.json"):
-            if not re.fullmatch(r"[a-f0-9]{64}\.json", path.name):
+        for path in self.runtime.glob("*"):
+            if not re.fullmatch(r"[a-f0-9]{64}\.json", path.name) and not DRAFT_NAME.fullmatch(path.name):
                 continue
             try:
                 if same_resolved_path(path) and path.stat().st_mtime < cutoff:
@@ -644,16 +932,11 @@ def handle_hook(event):
     return {}
 
 
-def parse_append_args(argv):
-    parser = argparse.ArgumentParser(prog="project_memory.py append")
-    parser.add_argument("markdown")
-    parser.add_argument("receipt", nargs="?")
-    parser.add_argument("--title")
-    parser.add_argument("--workspace", type=Path)
-
+def split_known_options(parser, argv, valued, flags=()):
     known_options = []
     positionals = []
     index = 0
+    valued_prefixes = tuple(f"{option}=" for option in valued)
     while index < len(argv):
         token = argv[index]
         if token == "--":
@@ -661,25 +944,129 @@ def parse_append_args(argv):
             break
         if token in ("-h", "--help"):
             parser.parse_args(["--help"])
-        if token in ("--title", "--workspace"):
+        if token in flags:
+            known_options.append(token)
+            index += 1
+            continue
+        if token in valued:
             if index + 1 >= len(argv):
                 parser.error(f"argument {token}: expected one argument")
             # Pass as --opt=value so option values beginning with '-' are never misparsed as flags.
             known_options.append(f"{token}={argv[index + 1]}")
             index += 2
             continue
-        if token.startswith(("--title=", "--workspace=")):
+        if token.startswith(valued_prefixes):
             known_options.append(token)
             index += 1
             continue
         positionals.append(token)
         index += 1
+    return known_options, positionals
 
+
+def parse_append_args(argv):
+    parser = argparse.ArgumentParser(prog="project_memory.py append")
+    parser.add_argument("markdown", nargs="?")
+    parser.add_argument("receipt", nargs="?")
+    parser.add_argument("--title")
+    parser.add_argument("--workspace", type=Path)
+    parser.add_argument("--file", type=Path, help="Read the Markdown entry from a UTF-8 file.")
+    parser.add_argument("--stdin", action="store_true", help="Read the Markdown entry from standard input.")
+
+    known_options, positionals = split_known_options(
+        parser, argv, valued=("--title", "--workspace", "--file"), flags=("--stdin",),
+    )
     # Insert '--' before positionals so Markdown starting with '- ' is not rejected by argparse.
     args = parser.parse_args([*known_options, "--", *positionals])
+    if args.file is not None and args.stdin:
+        parser.error("Use either --file or --stdin, not both.")
+    if args.file is not None and not args.file.parts:
+        parser.error("argument --file: expected a file path")
+    if args.file is not None or args.stdin:
+        if args.receipt is not None:
+            parser.error("Pass the entry in only one way: Markdown text, --file, or --stdin.")
+        args.receipt, args.markdown = args.markdown, None
+    elif args.markdown is None:
+        parser.error("Pass Markdown text, --file, or --stdin.")
     if args.receipt is not None and not RECEIPT_PATTERN.fullmatch(args.receipt):
         parser.error("Invalid turn receipt.")
     return args
+
+
+USAGE = (
+    "Usage: project_memory.py read [--workspace path]\n"
+    '       project_memory.py append "Markdown" [receipt] [--title task] [--workspace path]\n'
+    "       project_memory.py append --file entry.md [receipt] [--title task] [--workspace path]\n"
+    "       project_memory.py append --stdin [receipt] [--title task] [--workspace path]\n"
+    "       project_memory.py search keyword... [--since YYYY-MM-DD] [--workspace path]\n"
+    "       project_memory.py archive [--before YYYY-MM-DD] [--workspace path]\n"
+    "       project_memory.py status [--workspace path]"
+)
+
+
+def parse_args(action, argv):
+    if action == "append":
+        return parse_append_args(argv)
+    if action not in ("read", "search", "archive", "status"):
+        raise SystemExit(USAGE)
+    parser = argparse.ArgumentParser(prog=f"project_memory.py {action}")
+    parser.add_argument("--workspace", type=Path)
+    if action == "search":
+        parser.add_argument("--since", type=date.fromisoformat, help="Only include logs on or after this day.")
+        parser.add_argument("terms", nargs="+")
+        known_options, positionals = split_known_options(parser, argv, valued=("--workspace", "--since"))
+        return parser.parse_args([*known_options, "--", *positionals])
+    if action == "archive":
+        parser.add_argument("--before", type=date.fromisoformat, help="Archive logs dated before this day.")
+    return parser.parse_args(argv)
+
+
+def run_append(project, args):
+    markdown = args.markdown
+    draft = None
+    if args.stdin:
+        try:
+            markdown = sys.stdin.buffer.read().decode("utf-8-sig")
+        except ValueError as error:
+            raise SystemExit(f"Cannot decode standard input as UTF-8: {error}") from error
+    elif args.file is not None:
+        candidate = args.file if args.file.is_absolute() or args.file.exists() else project.root / args.file
+        candidate = candidate.absolute()
+        try:
+            draft = candidate.resolve(strict=True)
+            if not draft.is_file():
+                raise OSError("not a regular file")
+            markdown = draft.read_text(encoding="utf-8-sig")
+        except (OSError, RuntimeError, ValueError) as error:
+            raise SystemExit(f"Cannot read the entry file: {error}") from error
+    try:
+        log = project.append(markdown, args.receipt, args.title)
+        # Drafts kept in the hook-state directory exist only to bypass shell quoting.
+        if (
+            draft
+            and candidate == draft
+            and draft.parent == project.runtime
+            and same_resolved_path(project.runtime)
+            and DRAFT_NAME.fullmatch(draft.name)
+        ):
+            draft.unlink(missing_ok=True)
+    except OSError as error:
+        raise SystemExit(str(error)) from error
+    print(log.relative_to(project.root).as_posix())
+
+
+def run_archive(project, before):
+    today = date.today()
+    before = before or today - ARCHIVE_AFTER
+    if before > today:
+        raise SystemExit("--before cannot be later than today.")
+    try:
+        moved, skipped = project.archive(before)
+    except OSError as error:
+        raise SystemExit(str(error)) from error
+    print(f"已归档：{'、'.join(moved)}" if moved else f"没有需要归档的日期日志（早于 {before}）。")
+    if skipped:
+        raise SystemExit(f"archive/ 中已有同名文件，未移动：{'、'.join(skipped)}")
 
 
 def main():
@@ -693,17 +1080,7 @@ def main():
         return
 
     action = sys.argv[1]
-    if action == "read":
-        options = argparse.ArgumentParser(prog="project_memory.py read")
-        options.add_argument("--workspace", type=Path)
-        args = options.parse_args(sys.argv[2:])
-    elif action == "append":
-        args = parse_append_args(sys.argv[2:])
-    else:
-        raise SystemExit(
-            'Usage: project_memory.py read [--workspace path]\n'
-            '       project_memory.py append "Markdown" [receipt] [--title task] [--workspace path]'
-        )
+    args = parse_args(action, sys.argv[2:])
     try:
         cwd = Path.cwd().resolve()
         workspace = args.workspace.resolve() if args.workspace else workspace_root(cwd)
@@ -711,18 +1088,21 @@ def main():
         raise SystemExit(str(error)) from error
     if not cwd.is_relative_to(workspace):
         raise SystemExit("Run the memory command from the selected workspace.")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     project = ProjectMemory(workspace)
+    if action == "status":
+        print(project.status())
+        return
     if not project.available():
         raise SystemExit("Project memory is unavailable for this workspace.")
     if action == "read":
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         print(project.read_memory())
-        return
-    try:
-        log = project.append(args.markdown, args.receipt, args.title)
-    except OSError as error:
-        raise SystemExit(str(error)) from error
-    print(log.relative_to(project.root).as_posix())
+    elif action == "search":
+        print(project.search(args.terms, args.since))
+    elif action == "archive":
+        run_archive(project, args.before)
+    else:
+        run_append(project, args)
 
 
 if __name__ == "__main__":
