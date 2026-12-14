@@ -1134,6 +1134,36 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertNotIn("验证新会话 Hook 加载", after_done.split("### 未完成事项", 1)[1])
         self.assertIn("补充归档冲突测试。", after_done.split("### 未完成事项", 1)[1])
 
+    def test_append_cleans_relative_runtime_draft_only_after_success(self):
+        receipt = "e" * 32
+        draft = self.memory.parent / ".hook-state" / f"{receipt}.md"
+        draft.parent.mkdir(parents=True)
+        relative = Path("..") / draft.relative_to(self.workspace)
+        args = [sys.executable, str(SCRIPT), "append", "--file", str(relative), receipt,
+                "--workspace", str(self.workspace)]
+        draft.write_text("# 测试\n```py\n代码", encoding="utf-8")
+        result = subprocess.run(args, cwd=self.child, capture_output=True, encoding="utf-8")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("第 2 行", result.stderr)
+        self.assertTrue(draft.exists())
+        self.assertFalse(self.memory.exists())
+        draft.write_text("# 测试\n```py\n代码\n```", encoding="utf-8")
+        subprocess.run(args, cwd=self.child, check=True, capture_output=True)
+        self.assertFalse(draft.exists())
+        self.assertEqual(self.log.read_text(encoding="utf-8").count(receipt), 1)
+
+    def test_append_via_directory_link_keeps_runtime_draft(self):
+        draft = self.memory.parent / ".hook-state" / "draft.md"
+        draft.parent.mkdir(parents=True)
+        draft.write_text("# 链接\n保留草稿", encoding="utf-8")
+        self.link_directory(self.workspace / "alias", draft.parent)
+        subprocess.run(
+            [sys.executable, str(SCRIPT), "append", "--file", "../alias/draft.md", "--workspace", str(self.workspace)],
+            cwd=self.child, check=True, capture_output=True,
+        )
+        self.assertTrue(draft.exists())
+        self.assertIn("保留草稿", self.log.read_text(encoding="utf-8"))
+
     def test_append_file_and_stdin_preserve_quotes_backticks_and_clean_runtime_drafts(self):
         policy = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
         prompt = self.antigravity(

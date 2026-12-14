@@ -1122,7 +1122,7 @@ def run_append(project, args):
         # Keep the original draft on validation errors so it can be corrected and retried.
         if (
             draft
-            and candidate == draft
+            and Path(os.path.normpath(candidate)) == draft
             and draft.parent == project.runtime
             and same_resolved_path(project.runtime)
             and DRAFT_NAME.fullmatch(draft.name)
