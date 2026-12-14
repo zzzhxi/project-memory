@@ -958,6 +958,17 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertEqual(project.open_items([(date.today(), self.log)]), [(date.today(), titles[-1], "检查结果")])
         self.assertIn("后续任务", self.read().split("### 未完成事项")[0])
 
+    def test_inline_backticks_at_line_start_do_not_open_a_fence(self):
+        prefix = "# 第一项\n```foo``` 说明\n# 第二项\n"
+        with self.assertRaisesRegex(ValueError, "第 4 行有效长度 400"):
+            hooks.task_entry(prefix + "文" * 400, None, datetime.now())
+        self.append(prefix + "- 待办：检查输出")
+        project = hooks.ProjectMemory(self.workspace)
+        titles = project.task_titles(self.log)
+        self.assertEqual([title.split(" ", 1)[1] for title in titles], ["第一项", "第二项"])
+        self.assertEqual(project.open_items([(date.today(), self.log)]), [(date.today(), titles[1], "检查输出")])
+        self.assertEqual(len(list(hooks.recent_log_sections(self.log.read_text(encoding="utf-8").splitlines()))), 2)
+
     def test_append_batch_preserves_fences_and_indexes_only_real_tasks(self):
         receipt = "a" * 32
         code = "~~~~md\n# 示例\n## 伪标题\n- 待办：伪待办\n" + "码" * 350 + "\n~~~~"

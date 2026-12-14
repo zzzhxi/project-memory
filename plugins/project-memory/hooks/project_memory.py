@@ -203,7 +203,8 @@ def code_aware_lines(source, *, require_closed=False):
         line = line.rstrip("\r\n")
         match = CODE_FENCE.match(line)
         if fence is None:
-            if match:
+            # A backtick in the info string rules out an opening backtick fence.
+            if match and (match[1].startswith("~") or "`" not in match[2]):
                 fence = match[1]
                 opening_line = number
                 yield line, "open"
