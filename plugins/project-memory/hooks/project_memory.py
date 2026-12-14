@@ -21,6 +21,7 @@ SCRIPT = Path(__file__).resolve()
 SUMMARY_LIMIT = 3000
 SUMMARY_TRUNCATION = "[长期笔记超过 3000 字符，后续内容未显示，请精简或直接打开文件]"
 DAILY_CONTEXT_LIMIT = 1500
+BODY_LINE_LIMIT = 300
 DAILY_PREVIEW_NOTICE = "[最近任务节选，完整记录见当日日志]"
 PREVIEW_TRUNCATION = "[本任务部分内容省略]"
 OLDER_TITLE_LIMIT = 8
@@ -34,9 +35,19 @@ TASK_HEADING = re.compile(r"^ {0,3}#{1,2}[ \t]+\S")
 TITLE_LINE = re.compile(r"^ {0,3}##[ \t]+(\S.*?)[ \t]*$")
 OPEN_ITEM = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?(待办|已完成)(?:\*\*)?[：:](?:\*\*)?[ \t]*(\S.*?)[ \t]*$")
 DRAFT_NAME = re.compile(r"(?:draft(?:[-_][a-zA-Z0-9_-]+)?|[a-f0-9]{32})\.md")
-HEADING_LINE = re.compile(r"^ {0,3}#{1,6}[ \t]+(\S.*?)[ \t]*$")
+DRAFT_HEADING = re.compile(r"^ {0,3}(#{1,2})(?:[ \t]+(.*)|$)")
 HEADING_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[ \t]+|$)")
 HEADING_TIME = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]+|$)")
+BODY_PREFIX = re.compile(r"^(?:(?:>|(?:[-*+]|\d+[.)])[ \t])[ \t]*)+")
+TABLE_DIVIDER = re.compile(r"\s*(?:\|\s*)?:?-+:?(?:\s*\|\s*:?-+:?)+(?:\s*\|)?\s*")
+# Only exclude explicit roots and relative filenames with extensions. Slash-separated
+# prose and issue numbers such as P1-01/03/05 must still count towards the limit.
+BODY_REFERENCE = re.compile(
+    r"(?:https?|file)://[a-zA-Z0-9_./~:?#@!$&'()*+,;=%\[\]-]+"
+    r"|(?<![a-zA-Z0-9_./\\-])(?:[a-zA-Z]:|\.{1,2}|~)[/\\][a-zA-Z0-9_./\\@+-]+"
+    r"|(?<![\w./\\-])[/\\][a-zA-Z0-9_./\\@+-]+"
+    r"|(?<![a-zA-Z0-9_./\\-])(?:[a-zA-Z0-9_.@+-]+[/\\])+[a-zA-Z0-9_.@+-]+\.[a-zA-Z0-9]+"
+)
 BARE_TIME = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
 CODE_FENCE = re.compile(r"^ {0,3}(~{3,}|\x60{3,})(.*)$")
 RECEIPT_PATTERN = re.compile(r"[a-f0-9]{32}")
@@ -151,40 +162,18 @@ def memory_command(action, *arguments, workspace=None):
     return shlex.join(args)
 
 
-def append_command(receipt=None, workspace=None):
-    arguments = ["日志正文"]
-    if receipt:
-        arguments.append(receipt)
-    return memory_command("append", *arguments, workspace=workspace)
-
-
 def append_receipt_prompt(receipt):
     return (
-        f"本轮有实质性成果时，在交付前用会话开局的追加命令写入「日志正文」，回执 {receipt}。"
+        f"本轮有实质性成果时，交付前按开局命令追加带标题的 Markdown 草稿，多项内容分点，回执 {receipt}。"
     )
 
 
 def supplement_prompt(receipt):
     return (
-        "工作区文件发生变化，本轮缺少项目日志回执。请核实是否有你在本轮完成的实质性成果，"
-        "并遵守用户对记忆的指示。确需补记时，用会话开局的追加命令写入任务记录，"
-        f"回执 {receipt}。如果变化来自其他会话、只属于临时产物或已有本轮记录，直接完成答复。"
+        "工作区有变化且缺少回执，请遵守用户的记忆指示，仅对本轮未记录的实质性成果"
+        "按开局命令补写带标题的 Markdown 草稿，多项内容分点，"
+        f"回执 {receipt}，其他会话的改动或临时产物无需补记。"
     )
-
-
-def task_entry(markdown, title, now):
-    text = markdown.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
-    clean_title = normalize_title(title)
-    first, _, rest = text.partition("\n")
-    heading = HEADING_LINE.match(first)
-    if heading:
-        extracted = HEADING_TIME.sub("", HEADING_DATE.sub("", heading.group(1)))
-        clean_title = clean_title or normalize_title(extracted)
-        text = rest.strip("\n")
-    if not text.strip():
-        text = ""
-    line = f"## {now:%H:%M}" + (f" {clean_title}" if clean_title else "")
-    return f"{line}\n\n{text}" if text else line
 
 
 def log_lines(source, limit=DAILY_CONTEXT_LIMIT):
@@ -207,22 +196,94 @@ def log_lines(source, limit=DAILY_CONTEXT_LIMIT):
         yield line
 
 
-def code_aware_lines(source):
+def code_aware_lines(source, *, require_closed=False):
     # Yield (line, kind): None for prose, "open" for an opening fence, "code" inside or closing a block.
     fence = None
-    for line in source:
+    for number, line in enumerate(source, 1):
         line = line.rstrip("\r\n")
         match = CODE_FENCE.match(line)
         if fence is None:
             if match:
-                fence = match.group(1)
+                fence = match[1]
+                opening_line = number
                 yield line, "open"
             else:
                 yield line, None
             continue
-        if match and match.group(1).startswith(fence) and not match.group(2).strip():
+        if match and match[1].startswith(fence) and not match[2].strip(" \t"):
             fence = None
         yield line, "code"
+    if require_closed and fence is not None:
+        raise ValueError(f"第 {opening_line} 行的代码块未闭合，请另起一行补上结束围栏 {fence}。")
+
+
+def validate_body_line(line, number):
+    if len(line) <= BODY_LINE_LIMIT:
+        return
+    text = BODY_PREFIX.sub("", line.strip())
+    if text.startswith("|") and text.endswith("|"):
+        return
+    length = len(BODY_REFERENCE.sub("", text))
+    if length > BODY_LINE_LIMIT:
+        raise ValueError(
+            f"第 {number} 行有效长度 {length} 字符（上限 {BODY_LINE_LIMIT}），请分点或分段换行。"
+        )
+
+
+def task_body(lines, start, end):
+    # A table may omit both outer pipes. Only treat such rows as a table when
+    # the header is followed by a Markdown delimiter row.
+    in_table = False
+    body = []
+    for i in range(start, end):
+        line, kind = lines[i]
+        if kind is not None or "|" not in line:
+            in_table = False
+        elif not in_table and i + 1 < end:
+            in_table = bool(TABLE_DIVIDER.fullmatch(lines[i + 1][0]))
+        if kind is None:
+            if not in_table:
+                validate_body_line(line, i + 1)
+            if DRAFT_HEADING.match(line):  # Level-one headings already delimit the tasks.
+                line = line.replace("##", "###", 1)
+        body.append(line)
+    return "\n".join(body).strip("\n")
+
+
+def task_entry(markdown, title, now):
+    """Validate the whole draft before opening the journal, retaining source line numbers."""
+    source = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    lines = list(code_aware_lines(source, require_closed=True))
+    first = next((i for i, (line, _) in enumerate(lines) if line.strip()), 0)
+    starts = []
+    for i, (line, kind) in enumerate(lines):
+        heading = DRAFT_HEADING.match(line) if kind is None else None
+        if heading and heading[1] == "#":
+            starts.append(i)
+    if starts and starts[0] != first:
+        raise ValueError(f"第 {starts[0] + 1} 行的一级标题前有内容，请以 # 任务标题 开始草稿。")
+    if title is not None and len(starts) > 1:
+        raise ValueError(f"第 {starts[1] + 1} 行出现第二个任务，--title 仅适用于单任务，请移除该参数。")
+
+    # Without a level-one heading, accept one leading ## or an explicit --title.
+    starts = starts or [first]
+    entries = []
+    for start, end in zip(starts, starts[1:] + [len(lines)]):
+        heading = DRAFT_HEADING.match(lines[start][0])
+        raw_title = heading[2] if heading else ""
+        if title is not None:
+            raw_title = title
+        name = HEADING_TIME.sub("", HEADING_DATE.sub("", normalize_title(raw_title)))
+        if not name:
+            raise ValueError(
+                f"第 {start + 1} 行缺少任务标题，日期和时间不能作为标题。"
+                '请以 # 修复空表导出 开头，或指定 --title "修复空表导出"。'
+            )
+        text = task_body(lines, start + 1 if heading else start, end)
+        if not text.strip():
+            raise ValueError(f"第 {start + 1} 行的任务缺少正文，请在标题下补充工作结果。")
+        entries.append(f"## {now:%H:%M} {name}\n\n{text}")
+    return "\n\n".join(entries)
 
 
 def recent_log_sections(source, limit=DAILY_CONTEXT_LIMIT):
@@ -357,13 +418,15 @@ class ProjectMemory:
 
     def session_policy(self):
         policy = SCRIPT.with_name("memory-policy.md").read_text(encoding="utf-8")
+        draft = self.runtime / "<回执>.md"
+        append = memory_command("append", "--file", str(draft), "<回执>", workspace=self.root)
         return (
             f"项目记忆目录：{self.memory}。\n\n"
             f"{policy.strip()}\n\n"
             f"{self.overview()}\n\n"
             f"按需读取命令：{memory_command('read', workspace=self.root)}\n"
-            f"日期日志追加命令：{append_command(workspace=self.root)}\n"
-            "每轮只需在该命令的「日志正文」位置写入内容（或换成 `--file` 与草稿路径），回执按当轮提示放在其后。"
+            f"日期日志追加命令：{append}\n"
+            "把命令中两处 <回执> 都替换为当轮提示的同一个 32 位回执。"
         )
 
     def summary_file(self):
@@ -737,18 +800,29 @@ class ProjectMemory:
         return None
 
     def append(self, markdown, receipt, title=None):
-        self.memory.mkdir(parents=True, exist_ok=True)
-        with append_lock(self.memory / ".append.lock"):
-            today = date.today()
+        lock = self.memory / ".append.lock"
+        text = None
+        if not lock.exists():
+            # Validate before creating anything. Older logs may already contain the receipt.
+            prepared_at = datetime.now()
+            if receipt and self.memory.is_dir() and (recorded := self.existing_entry(receipt, prepared_at.date())):
+                return recorded
+            text = task_entry(markdown, title, prepared_at)
+            self.memory.mkdir(parents=True, exist_ok=True)
+        with append_lock(lock):
+            now = datetime.now()
+            today = now.date()
             if receipt and (recorded := self.existing_entry(receipt, today)):
                 return recorded
             log = self.memory / f"{today}.md"
             if not same_resolved_path(log):
                 raise OSError("Daily log must be stored inside the workspace memory directory.")
+            if text is None or prepared_at.date() != today:
+                text = task_entry(markdown, title, now)
             marker = f"\n\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
             with log.open("ab") as file:
                 separator = "\n\n" if file.tell() else ""
-                entry = f"{separator}{task_entry(markdown, title, datetime.now())}{marker}"
+                entry = f"{separator}{text}{marker}"
                 file.write(entry.encode("utf-8"))
             return log
 
@@ -965,7 +1039,10 @@ def split_known_options(parser, argv, valued, flags=()):
 
 
 def parse_append_args(argv):
-    parser = argparse.ArgumentParser(prog="project_memory.py append")
+    parser = argparse.ArgumentParser(
+        prog="project_memory.py append",
+        description="Start each task with # Title and a nonempty body, or use --title for one task.",
+    )
     parser.add_argument("markdown", nargs="?")
     parser.add_argument("receipt", nargs="?")
     parser.add_argument("--title")
@@ -1041,7 +1118,7 @@ def run_append(project, args):
             raise SystemExit(f"Cannot read the entry file: {error}") from error
     try:
         log = project.append(markdown, args.receipt, args.title)
-        # Drafts kept in the hook-state directory exist only to bypass shell quoting.
+        # Keep the original draft on validation errors so it can be corrected and retried.
         if (
             draft
             and candidate == draft
@@ -1050,7 +1127,7 @@ def run_append(project, args):
             and DRAFT_NAME.fullmatch(draft.name)
         ):
             draft.unlink(missing_ok=True)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error
     print(log.relative_to(project.root).as_posix())
 
@@ -1080,6 +1157,7 @@ def main():
         return
 
     action = sys.argv[1]
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args(action, sys.argv[2:])
     try:
         cwd = Path.cwd().resolve()

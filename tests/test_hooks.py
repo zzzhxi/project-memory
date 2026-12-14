@@ -132,7 +132,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         for event in ("SessionStart", "PreInvocation", "Stop"):
             self.assertEqual(self.antigravity(event, fullyIdle=True, terminationReason="NO_TOOL_CALL"), {})
         with self.assertRaises(subprocess.CalledProcessError):
-            self.append("disabled")
+            self.append("disabled", title="暂停写入")
         with self.assertRaises(subprocess.CalledProcessError):
             self.read()
         self.assertFalse(self.memory.exists())
@@ -157,7 +157,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         receipt = "a" * 32
         receipts = [receipt] * 8 + [f"{i:032x}" for i in range(8)]
         with ThreadPoolExecutor(max_workers=12) as pool:
-            list(pool.map(lambda token: self.append("note " + token, token), receipts))
+            list(pool.map(lambda token: self.append("note " + token, token, title="并发记录"), receipts))
         text = self.log.read_text(encoding="utf-8")
         self.assertCountEqual(re.findall(r"(?m)^note ([a-f0-9]{32})$", text), set(receipts))
         self.assertEqual(text.count(f"project-memory-turn:{receipt}"), 1)
@@ -183,7 +183,7 @@ class ProjectMemoryHooks(unittest.TestCase):
 
     def test_memory_changes_do_not_count_as_workspace_changes(self):
         self.codex("UserPromptSubmit")
-        self.append("note")
+        self.append("note", title="仅更新记忆")
         self.assertEqual(self.codex("Stop"), {})
 
     def test_explicit_workspace_wins_over_nested_directory(self):
@@ -265,8 +265,8 @@ class ProjectMemoryHooks(unittest.TestCase):
     def test_repo_ignore_rule_keeps_memory_out_of_git(self):
         self.git("init", "-q")
         (self.workspace / ".gitignore").write_bytes((REPO / ".gitignore").read_bytes())
-        self.append("root note")
-        self.append("child note", workspace=self.child, cwd=self.child)
+        self.append("root note", title="根目录")
+        self.append("child note", workspace=self.child, cwd=self.child, title="子目录")
         for root in (self.workspace, self.child):
             memory = root / ".workbuddy" / "memory"
             (memory / "MEMORY.md").write_text("local", encoding="ascii")
@@ -286,7 +286,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         rule = (REPO / ".gitignore").read_bytes()
         (self.workspace / ".gitignore").write_bytes(rule)
         self.codex("SessionStart")
-        self.append("new note")
+        self.append("new note", title="增量记录")
         self.assertIn(b"existing note", self.log.read_bytes())
         self.assertIn(b"new note", self.log.read_bytes())
         self.assertEqual(self.git("ls-files", "--", ".workbuddy/memory/"), tracked)
@@ -296,7 +296,7 @@ class ProjectMemoryHooks(unittest.TestCase):
     def test_antigravity_and_codex_share_memory_in_the_mounted_workspace(self):
         self.memory.mkdir(parents=True)
         (self.memory / "MEMORY.md").write_text("共享长期约定", encoding="utf-8")
-        self.append("- Codex 写入的结果")
+        self.append("- Codex 写入的结果", title="共享记录")
         antigravity_policy = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
         codex_policy = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
         for policy in (antigravity_policy, codex_policy):
@@ -309,7 +309,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn("Codex 写入的结果", text)
         self.assertFalse((self.child / ".workbuddy").exists())
 
-        self.append("Antigravity 写入的结果", workspace=self.workspace, cwd=self.child)
+        self.append("Antigravity 写入的结果", workspace=self.workspace, cwd=self.child, title="另一端追加")
         loaded = self.read()
         self.assertIn("Codex 写入的结果", loaded)
         self.assertIn("Antigravity 写入的结果", loaded)
@@ -321,7 +321,10 @@ class ProjectMemoryHooks(unittest.TestCase):
         start = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
         receipt = RECEIPT.search(start).group()
         read, append = (line.split("：", 1)[1] for line in policy.splitlines() if "--workspace" in line)
-        append = append.replace("'日志正文'", f"'saved' {receipt}")
+        draft = self.memory.parent / ".hook-state" / f"{receipt}.md"
+        draft.write_text("# Test\nsaved", encoding="utf-8")
+        append = append.replace("<回执>", receipt)
+        self.assertIn(str(draft), append)
         for command_line in (append, read):
             if os.name == "nt":
                 encoded = base64.b64encode(command_line.encode("utf-16le")).decode()
@@ -330,6 +333,7 @@ class ProjectMemoryHooks(unittest.TestCase):
                 args = ["sh", "-c", command_line]
             result = subprocess.run(args, cwd=self.child, check=True, capture_output=True)
         self.assertIn(b"saved", result.stdout)
+        self.assertFalse(draft.exists())
         self.assertIn(receipt, self.log.read_text(encoding="utf-8"))
         self.assertFalse((self.child / ".workbuddy").exists())
         (self.child / "result.txt").touch()
@@ -368,6 +372,10 @@ class ProjectMemoryHooks(unittest.TestCase):
         antigravity_start = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
         for policy in (codex_start, antigravity_start):
             self.assertIn("日期日志追加命令", policy)
+            command = next(line for line in policy.splitlines() if "日期日志追加命令" in line)
+            self.assertIn("--file", command)
+            self.assertEqual(command.count("<回执>"), 2)
+            self.assertIn(str(self.memory.parent / ".hook-state" / "<回执>.md"), command)
 
         codex_prompt = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
         antigravity_prompt = self.antigravity(
@@ -375,12 +383,14 @@ class ProjectMemoryHooks(unittest.TestCase):
         )["injectSteps"][0]["systemMessage"]["systemMessage"]
         for prompt in (codex_prompt, antigravity_prompt):
             self.assertLess(len(prompt), 100)
+            for word in ("标题", "草稿", "分点"):
+                self.assertIn(word, prompt)
             self.assertEqual(len(RECEIPT.findall(prompt)), 1)
             self.assertNotIn("python", prompt)
             self.assertNotIn("project_memory.py", prompt)
 
     def test_antigravity_stop_continues_once_and_preserves_existing_entries(self):
-        self.append("已有记录")
+        self.append("已有记录", title="上轮工作")
         start = self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=4)
         message = start["injectSteps"][0]["systemMessage"]["systemMessage"]
         receipt = RECEIPT.findall(message)[-1]
@@ -390,11 +400,13 @@ class ProjectMemoryHooks(unittest.TestCase):
         stop = self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL")
         self.assertEqual(stop["decision"], "continue")
         self.assertIn(receipt, stop["reason"])
+        for word in ("标题", "草稿", "分点"):
+            self.assertIn(word, stop["reason"])
         state, = (self.memory.parent / ".hook-state").glob("*.json")
         self.assertEqual(self.antigravity("PreInvocation", invocationNum=2, initialNumSteps=7), {})
         self.assertEqual(json.loads(state.read_bytes())["receipt"], receipt)
-        self.append("补记", receipt, self.workspace, self.child)
-        self.append("补记", receipt, self.workspace, self.child)
+        self.append("补记", receipt, self.workspace, self.child, title="本轮工作")
+        self.append("补记", receipt, self.workspace, self.child, title="本轮工作")
         self.assertEqual(self.antigravity(
             "Stop", fullyIdle=True, continuationActive=True, terminationReason="NO_TOOL_CALL",
         ), {})
@@ -429,7 +441,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         state = project.state_path("logged")
         receipt = "a" * 32
         project.start_turn(state, receipt)
-        project.append("done", receipt)
+        project.append("done", receipt, title="已完成")
         (self.workspace / "changed").touch()
         with patch.object(project, "fingerprint", side_effect=AssertionError("unexpected scan")):
             self.assertIsNone(project.finish_turn(state, project.read_state(state), True))
@@ -458,7 +470,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         start = self.antigravity("PreInvocation", invocationNum=9, initialNumSteps=4)
         receipt = RECEIPT.findall(start["injectSteps"][0]["systemMessage"]["systemMessage"])[-1]
         (self.workspace / "result.txt").write_text("changed", encoding="utf-8")
-        self.append("已经完成", receipt)
+        self.append("已经完成", receipt, title="更新结果")
         self.assertEqual(self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL"), {})
 
         self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=12)
@@ -473,6 +485,8 @@ class ProjectMemoryHooks(unittest.TestCase):
         stop = self.codex("Stop")
         self.assertEqual(stop["decision"], "block")
         self.assertIn(receipt, stop["reason"])
+        for word in ("标题", "草稿", "分点"):
+            self.assertIn(word, stop["reason"])
         self.assertEqual(self.codex("Stop", stop_hook_active=True), {})
 
         self.memory.mkdir(parents=True)
@@ -481,10 +495,10 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertNotIn("duplicate", self.log.read_text(encoding="utf-8"))
 
     def test_append_adds_timestamped_heading_and_keeps_author_markdown(self):
-        self.append("整理导出流程。  \n空表也返回列名。\n")
-        self.append("### 追加\n\n- 补测普通报表，列顺序正确。")
+        self.append("整理导出流程。  \n空表也返回列名。\n", title="空表导出")
+        self.append("# 追加\n\n- 补测普通报表，列顺序正确。")
         text = self.log.read_text(encoding="utf-8")
-        self.assertRegex(text, r"\A## \d{2}:\d{2}\n\n整理导出流程。  \n空表也返回列名。\n")
+        self.assertRegex(text, r"\A## \d{2}:\d{2} 空表导出\n\n整理导出流程。  \n空表也返回列名。\n")
         self.assertRegex(
             text,
             r"\n\n## \d{2}:\d{2} 追加\n\n- 补测普通报表，列顺序正确。\Z",
@@ -499,15 +513,17 @@ class ProjectMemoryHooks(unittest.TestCase):
             self.log.read_text(encoding="utf-8"),
             r"\n\n## \d{2}:\d{2} 发布到生产\n\n- 正文\Z",
         )
-        self.append("   \n\n")
-        self.assertRegex(self.log.read_text(encoding="utf-8"), r"\n\n## \d{2}:\d{2}\Z")
+        before = self.log.read_bytes()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.append("   \n\n", title="空正文")
+        self.assertEqual(self.log.read_bytes(), before)
 
     def test_existing_workbuddy_log_is_appended_without_rewriting_bytes(self):
         self.memory.mkdir(parents=True)
         existing = f"# {date.today()} 工作日志\r\n\r\n## 人工联调\r\n\r\n- 已检查文件。".encode("utf-8-sig")
         self.log.write_bytes(existing)
 
-        self.append("旧命令格式依然可用")
+        self.append("行内参数依然可用", title="兼容性检查")
         self.append("- **决定** 沿用旧接口。", title="确认接口")
         log = self.log.read_bytes()
         self.assertTrue(log.startswith(existing))
@@ -515,7 +531,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         appended = log[len(existing):].decode()
         self.assertRegex(
             appended,
-            r"\A\n\n## \d{2}:\d{2}\n\n旧命令格式依然可用"
+            r"\A\n\n## \d{2}:\d{2} 兼容性检查\n\n行内参数依然可用"
             r"\n\n## \d{2}:\d{2} 确认接口\n\n- \*\*决定\*\* 沿用旧接口。\Z",
         )
 
@@ -875,16 +891,162 @@ class ProjectMemoryHooks(unittest.TestCase):
     def test_task_entry_normalizes_crlf_bare_time_and_multiline_title(self):
         now = datetime(2026, 12, 13, 14, 30)
         self.assertEqual(hooks.task_entry("## 标题\r\n正文", None, now), "## 14:30 标题\n\n正文")
-        self.assertEqual(hooks.task_entry("## 标题\r\n   ", None, now), "## 14:30 标题")
-        self.assertEqual(hooks.task_entry("## 15:00\n正文", None, now), "## 14:30\n\n正文")
-        self.assertEqual(hooks.task_entry("## 2026-12-09\n正文", None, now), "## 14:30\n\n正文")
-        self.assertEqual(hooks.task_entry("## 2026-12-09 15:00\n正文", None, now), "## 14:30\n\n正文")
+        with self.assertRaisesRegex(ValueError, "缺少正文"):
+            hooks.task_entry("## 标题\r\n   ", None, now)
+        for title in ("15:00", "2026-12-09", "2026-12-09 15:00", "   \t ", ""):
+            with self.subTest(title=title), self.assertRaisesRegex(ValueError, "缺少任务标题"):
+                hooks.task_entry(f"## {title}\n正文", None, now)
+            with self.subTest(option=title), self.assertRaisesRegex(ValueError, "缺少任务标题"):
+                hooks.task_entry("# 原标题\n正文", title, now)
         self.assertEqual(
             hooks.task_entry("## 15:00-16:00 复盘\n正文", None, now),
             "## 14:30 15:00-16:00 复盘\n\n正文",
         )
         self.assertEqual(hooks.task_entry("正文", "第一行\n  第二行 ", now), "## 14:30 第一行 第二行\n\n正文")
-        self.assertEqual(hooks.task_entry("正文", "   \t ", now), "## 14:30\n\n正文")
+        for original in ("# 原标题\n", "## 原标题\n", ""):
+            self.assertEqual(
+                hooks.task_entry(original + "### 细节\n正文\n## 验证\n通过", "2026-12-10 17:30 新标题", now),
+                "## 14:30 新标题\n\n### 细节\n正文\n### 验证\n通过",
+            )
+
+    def test_append_rejects_missing_titles_ambiguous_boundaries_and_empty_tasks(self):
+        for text, title, message in (
+            ("正文", None, "缺少任务标题"),
+            ("\n\n### 内部小节\n正文", None, "第 3 行缺少任务标题"),
+            ("前言\n# 任务\n正文", None, "第 2 行的一级标题前有内容"),
+            ("## 任务\n正文\n# 另一项\n说明", None, "第 3 行的一级标题前有内容"),
+            ("前言\n# 任务\n正文", "覆盖", "一级标题前有内容"),
+            ("# 任务\n正文\n# 另一项\n说明", "覆盖", "--title"),
+            ("# 任务\n正文\n#  \n说明", None, "第 3 行缺少任务标题"),
+            ("# 第一项\n  \n# 第二项\n正文", None, "第 1 行的任务缺少正文"),
+            ("# 第一项\n正文\n# 第二项", None, "第 3 行的任务缺少正文"),
+            ("## 只有标题", "覆盖", "缺少正文"),
+        ):
+            with self.subTest(text=text, title=title), self.assertRaisesRegex(ValueError, message):
+                hooks.task_entry(text, title, datetime.now())
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "append", "只有正文"], cwd=self.workspace,
+            capture_output=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "cp936"},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--title", result.stderr)
+        self.assertIn("# 修复空表导出", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse(self.log.exists())
+        self.assertFalse(self.memory.exists())
+
+        self.memory.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "缺少任务标题"):
+            hooks.ProjectMemory(self.workspace).append("只有正文", "a" * 32)
+        self.assertFalse((self.memory / ".append.lock").exists())
+
+    def test_append_rejects_unclosed_fences_without_hiding_later_tasks(self):
+        project = hooks.ProjectMemory(self.workspace)
+        receipt = "b" * 32
+        project.append("# 原记录\n" + "已有内容\n" * 320, None)
+        before = self.log.read_bytes()
+        prefix = "# 第一项\r\n已完成\r\n# 第二项\r\n"
+        for block in ("```py", "   ~~~~md\n~~~", "```\n~~~", "```\n```说明"):
+            with self.subTest(block=block):
+                with self.assertRaisesRegex(ValueError, "第 4 行.*未闭合"):
+                    project.append(prefix + block + "\n# 被遮挡\n" + "文" * 400, receipt)
+                self.assertEqual(self.log.read_bytes(), before)
+        project.append(prefix + "~~~示例 `x`\n# 示例\n~~~~\t", receipt)
+        project.append("# 后续任务\n- 待办：检查结果", None)
+        titles = project.task_titles(self.log)
+        self.assertEqual([title.split(" ", 1)[1] for title in titles], ["原记录", "第一项", "第二项", "后续任务"])
+        self.assertEqual(project.open_items([(date.today(), self.log)]), [(date.today(), titles[-1], "检查结果")])
+        self.assertIn("后续任务", self.read().split("### 未完成事项")[0])
+
+    def test_append_batch_preserves_fences_and_indexes_only_real_tasks(self):
+        receipt = "a" * 32
+        code = "~~~~md\n# 示例\n## 伪标题\n- 待办：伪待办\n" + "码" * 350 + "\n~~~~"
+        draft = (
+            "\n  \n# 2026-12-14 10:30 导出\n## 修复\n- 待办：检查空表\n" + code +
+            "\n# 回归\n## 验证\n- 已完成：检查空表\n- 待办：核对列名\n#### 范围\n仅限本地"
+        )
+        self.append(draft, receipt)
+        before = self.log.read_bytes()
+        self.append(draft, receipt)
+        self.assertEqual(self.log.read_bytes(), before)
+        saved = before.decode("utf-8")
+        self.assertEqual(saved.count("project-memory-turn:"), 1)
+        self.assertTrue(saved.endswith(f"<!-- project-memory-turn:{receipt} -->\n"))
+        self.assertIn(code, saved)
+        self.assertIn("### 修复\n- 待办", saved)
+        self.assertIn("### 验证\n- 已完成", saved)
+        self.assertIn("#### 范围\n仅限本地", saved)
+        project = hooks.ProjectMemory(self.workspace)
+        titles = project.task_titles(self.log)
+        self.assertEqual([t.split(" ", 1)[1] for t in titles], ["导出", "回归"])
+        self.assertEqual(titles[0][:5], titles[1][:5])
+        self.assertIn(f"{titles[1]}；{date.today()} {titles[0]}", project.overview())
+        self.assertEqual(project.open_items(list(project.dated_logs(date.today()))),
+                         [(date.today(), titles[1], "核对列名")])
+        self.assertIn(f"[{titles[1]}]", project.search(["核对列名"]))
+        self.assertIn("### 验证", self.read())
+        self.assertEqual(len(list(hooks.recent_log_sections(saved.splitlines()))), 2)
+        self.assertEqual(
+            hooks.task_entry("## 兼容\n## 内容\n说明\n## 验证\n通过", None, datetime(2026, 1, 1)),
+            "## 00:00 兼容\n\n### 内容\n说明\n### 验证\n通过",
+        )
+
+    def test_append_batch_validation_keeps_draft_for_retry_and_skips_partial_write(self):
+        prompt = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
+        receipt = RECEIPT.search(prompt).group()
+        draft = self.memory.parent / ".hook-state" / f"{receipt}.md"
+        self.append("# 旧记录\n原文")
+        before = self.log.read_bytes()
+        prefix = "\r\n# 第一项\r\n- 完成\r\n\r\n# 第二项\r\n## 验证\r\n"
+        draft.write_bytes((prefix + "  > 1. " + "长" * 301).encode("utf-8-sig"))
+        original = draft.read_bytes()
+        args = [sys.executable, str(SCRIPT), "append", "--file", str(draft), receipt,
+                "--workspace", str(self.workspace)]
+        result = subprocess.run(args, cwd=self.child, capture_output=True, encoding="utf-8")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("第 7 行有效长度 301 字符（上限 300）", result.stderr)
+        self.assertIn("分点", result.stderr)
+        self.assertEqual(draft.read_bytes(), original)
+        self.assertEqual(self.log.read_bytes(), before)
+        draft.write_bytes((prefix + "- 通过").encode("utf-8"))
+        subprocess.run(args, cwd=self.child, check=True, capture_output=True)
+        self.assertFalse(draft.exists())
+        self.assertTrue(self.log.read_bytes().startswith(before))
+        saved = self.log.read_text(encoding="utf-8")
+        self.assertIn("第一项\n\n- 完成", saved)
+        self.assertIn("第二项\n\n### 验证\n- 通过", saved)
+        self.assertEqual(saved.count(receipt), 1)
+        self.assertEqual(self.codex("Stop"), {})
+
+    def test_append_line_limit_distinguishes_references_from_slash_separated_prose(self):
+        def render(body):
+            return hooks.task_entry("# 记录\n- 短行\n" + body, None, datetime.now())
+
+        for prefix in ("", "- ", "  * ", "> ", "  > 12. ", "1) ", "+ "):
+            with self.subTest(prefix=prefix):
+                self.assertIn(prefix + "文" * 300, render(prefix + "文" * 300))
+                with self.assertRaisesRegex(ValueError, "第 3 行有效长度 301"):
+                    render(prefix + "文" * 301)
+        for term in ("扩展/编辑/轮换/Max-Age=0撤销与回退", "P1-01/03/05/06/07/08", "a/b/c"):
+            with self.subTest(term=term), self.assertRaisesRegex(ValueError, "有效长度 301"):
+                render(term + "文" * (301 - len(term)))
+        for path in ("./src/app", "../src/app", "~/src/app", r"C:\Users\dev\dir", "plugins/hooks/main.py"):
+            with self.subTest(adjacent=path):
+                body = f"修改了{path}中的配置" + "文" * 293
+                self.assertIn(body, render(body))
+                with self.assertRaisesRegex(ValueError, "有效长度 301"):
+                    render(body + "字")
+        for path in ("https://example.test/a?b=1", "http://example.test/b", "file:///tmp/data",
+                     r"C:\Users\dev\file.txt", "/opt/project/data", "./src/app", "../src/app",
+                     "~/workspace/log", "plugins/project-memory/hooks/project_memory.py"):
+            with self.subTest(path=path):
+                self.assertIn(path, render(path + " " + "文" * 299))
+                with self.assertRaisesRegex(ValueError, "有效长度 301"):
+                    render(path + " " + "文" * 300)
+        for body in ("| 结果 | " + "文" * 400 + " |", "字段 | 结果\n--- | ---\n行 | " + "文" * 400,
+                     "```md\n# 示例\n## 原小节\n" + "文" * 400 + "\n```"):
+            with self.subTest(body=body[:10]):
+                self.assertIn(body, render(body))
 
     def test_read_tolerates_invalid_utf8_bytes(self):
         self.memory.mkdir(parents=True)
@@ -962,8 +1124,10 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn("补充归档冲突测试。", after_done.split("### 未完成事项", 1)[1])
 
     def test_append_file_and_stdin_preserve_quotes_backticks_and_clean_runtime_drafts(self):
-        policy = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
-        prompt = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
+        policy = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
+        prompt = self.antigravity(
+            "PreInvocation", invocationNum=0, initialNumSteps=1,
+        )["injectSteps"][0]["systemMessage"]["systemMessage"]
         receipt = RECEIPT.search(prompt).group()
         runtime = self.workspace / ".workbuddy" / ".hook-state"
         draft = runtime / f"{receipt}.md"
@@ -972,8 +1136,8 @@ class ProjectMemoryHooks(unittest.TestCase):
         (self.workspace / "changed.txt").write_text("work", encoding="utf-8")
 
         _, append_line = (line.split("：", 1)[1] for line in policy.splitlines() if "--workspace" in line)
-        relative_draft = f".workbuddy/.hook-state/{receipt}.md"
-        command_line = append_line.replace("'日志正文'", f"'--file' '{relative_draft}' '{receipt}'")
+        command_line = append_line.replace("<回执>", receipt)
+        self.assertIn(str(draft), command_line)
         if os.name == "nt":
             encoded = base64.b64encode(command_line.encode("utf-16le")).decode()
             args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
@@ -982,12 +1146,12 @@ class ProjectMemoryHooks(unittest.TestCase):
         subprocess.run(args, cwd=self.child, check=True, capture_output=True)
 
         self.assertFalse(draft.exists())
-        self.assertEqual(self.codex("Stop"), {})
+        self.assertEqual(self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL"), {})
         saved = self.log.read_text(encoding="utf-8")
         self.assertIn('参数 `"a b"` 与 `src/a.py`、`n、$HOME 原样保留。', saved)
 
         external = self.root / "external-note.md"
-        external.write_text("- 外部草稿文件保留", encoding="utf-8")
+        external.write_text("# 外部草稿\n- 外部草稿文件保留", encoding="utf-8")
         subprocess.run(
             [sys.executable, str(SCRIPT), "append", "--file", str(external), "--workspace", str(self.workspace)],
             cwd=self.child, check=True, capture_output=True,
