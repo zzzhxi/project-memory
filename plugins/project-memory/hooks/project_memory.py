@@ -7,7 +7,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections import deque
+from collections import defaultdict, deque
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from hashlib import sha256
@@ -24,17 +24,27 @@ DAILY_CONTEXT_LIMIT = 1500
 BODY_LINE_LIMIT = 300
 DAILY_PREVIEW_NOTICE = "[最近任务节选，完整记录见当日日志]"
 PREVIEW_TRUNCATION = "[本任务部分内容省略]"
-OLDER_TITLE_LIMIT = 8
+OLDER_TITLE_LIMIT = 16
 RECENT_TITLE_LIMIT = 3
 OPEN_ITEM_LIMIT = 8
 SEARCH_LIMIT = 40
+SEARCH_CHAR_LIMIT = 4500
+SEARCH_TASK_LINE_LIMIT = 6
 WALK_TIME_LIMIT = 5
 WALK_ENTRY_LIMIT = 50000
 ARCHIVE_AFTER = timedelta(days=30)
-TASK_HEADING = re.compile(r"^ {0,3}#{1,2}[ \t]+\S")
+TASK_HEADING = re.compile(r"^ {0,3}#{1,2}[ \t]+(\S.*)")
 TITLE_LINE = re.compile(r"^ {0,3}##[ \t]+(\S.*?)[ \t]*$")
-OPEN_ITEM = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?(待办|已完成)(?:\*\*)?[：:](?:\*\*)?[ \t]*(\S.*?)[ \t]*$")
-DRAFT_NAME = re.compile(r"(?:draft(?:[-_][a-zA-Z0-9_-]+)?|[a-f0-9]{32})\.md")
+OPEN_ITEM = re.compile(
+    r"^[ \t]*(?:[-*+][ \t]+)?"
+    r"(?P<bold>\*\*)?"
+    r"(?P<label>待办|已完成|已取消)"
+    r"(?P<close1>\*\*)?[：:](?P<close2>\*\*)?"
+    r"[ \t]*(?P<text>\S.*?)[ \t]*$"
+)
+TODO_ID_REF = re.compile(
+    r"^\[?([0-9a-fA-F]{6,64})\]?(?:$|[\s，,。；;：:、\-—/（(【]|[.!?](?:$|\s))"
+)
 DRAFT_HEADING = re.compile(r"^ {0,3}(#{1,2})(?:[ \t]+(.*)|$)")
 HEADING_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[ \t]+|$)")
 HEADING_TIME = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]+|$)")
@@ -76,6 +86,65 @@ def normalize_title(title):
 
 def clip(text, limit):
     return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def search_excerpt(text, needles, limit):
+    if len(text) <= limit:
+        return text
+    folded = text.casefold()
+    hits = [(pos, len(term)) for term in needles if (pos := folded.find(term)) >= 0]
+    if not hits:
+        return clip(text, limit)
+    first, width = min(hits)
+    last = max(pos + size for pos, size in hits)
+    if last - first > limit - 2:
+        last = first + width
+    # A Unicode character can expand during casefold (e.g. ß -> ss).
+    if len(folded) != len(text):
+        offset = 0
+        for index, char in enumerate(text):
+            if offset <= first:
+                start = index
+            offset += len(char.casefold())
+            if offset >= last:
+                first, last = start, index + 1
+                break
+    if last <= limit - 1:
+        return clip(text, limit)
+    padding = max(0, limit - 2 - (last - first)) // 2
+    start = min(first - padding, len(text) - limit + 1)
+    return clip("…" + text[start:], limit)
+
+
+def truncate_on_line_boundary(text, limit):
+    if len(text) <= limit:
+        return text
+    cut = text.rfind("\n", 0, limit + 1)
+    if cut > 0:
+        return text[:cut].rstrip("\r\n")
+    return text[:limit]
+
+
+def todo_key(text):
+    return normalize_title(text).rstrip("。.；;").casefold()
+
+
+def todo_digest(key):
+    return sha256(key.encode("utf-8")).hexdigest()
+
+
+def assign_todo_ids(keys):
+    # In sorted order the longest shared prefix must be with a neighbour.
+    ordered = sorted((todo_digest(key), key) for key in keys)
+    ids = {}
+    left = 0
+    for i, (digest, key) in enumerate(ordered):
+        right = 0
+        if i + 1 < len(ordered):
+            right = len(os.path.commonprefix((digest, ordered[i + 1][0])))
+        ids[key] = digest[:max(6, left + 1, right + 1)]
+        left = right
+    return ids
 
 
 def plugin_version():
@@ -257,14 +326,21 @@ def task_entry(markdown, title, now):
     lines = list(code_aware_lines(source, require_closed=True))
     first = next((i for i, (line, _) in enumerate(lines) if line.strip()), 0)
     starts = []
+    h2_starts = []
     for i, (line, kind) in enumerate(lines):
         heading = DRAFT_HEADING.match(line) if kind is None else None
         if heading and heading[1] == "#":
             starts.append(i)
+        elif heading and heading[1] == "##":
+            h2_starts.append(i)
     if starts and starts[0] != first:
         raise ValueError(f"第 {starts[0] + 1} 行的一级标题前有内容，请以 # 任务标题 开始草稿。")
     if title is not None and len(starts) > 1:
         raise ValueError(f"第 {starts[1] + 1} 行出现第二个任务，--title 仅适用于单任务，请移除该参数。")
+    if not starts and title is None and len(h2_starts) > 1:
+        raise ValueError(
+            f"第 {h2_starts[1] + 1} 行出现多个二级标题（##），请改用 `# 任务标题` 分隔每项独立任务，或用 `###` 表示任务内小节。"
+        )
 
     # Without a level-one heading, accept one leading ## or an explicit --title.
     starts = starts or [first]
@@ -325,7 +401,15 @@ def clip_latest_section(section, allowance):
     return "\n".join([prefix, *reversed(tail)])
 
 
-def daily_preview(source, limit=DAILY_CONTEXT_LIMIT):
+def section_title(section):
+    first = section.partition("\n")[0]
+    match = TITLE_LINE.match(first)
+    if match and not BARE_TIME.fullmatch(match.group(1)):
+        return normalize_title(match.group(1))
+    return None
+
+
+def daily_preview_with_omitted(source, limit=DAILY_CONTEXT_LIMIT):
     # Keep short entries verbatim. For long logs, parse fences from the start
     # but retain only the most recent sections that can fit in the preview.
     lines = log_lines(source, limit)
@@ -339,22 +423,30 @@ def daily_preview(source, limit=DAILY_CONTEXT_LIMIT):
     else:
         text = "".join(sample).strip()
         if len(text) <= limit:
-            return text
+            return text, False, []
     budget = limit - len(DAILY_PREVIEW_NOTICE)
     kept = deque()
+    omitted = []
     size = 0
     for section in recent_log_sections(chain(sample, lines), limit):
         if not section:
             continue
         while kept and size + len(section) + 2 > budget:
-            size -= len(kept.popleft()) + 2
+            dropped = kept.popleft()
+            size -= len(dropped) + 2
+            if title := section_title(dropped):
+                omitted.append(title)
         kept.append(section)
         size += len(section) + 2
     if not kept:
-        return ""
+        return "", True, list(reversed(omitted))
     if size > budget:
         kept[0] = clip_latest_section(kept[0], budget - 2)
-    return "\n\n".join([DAILY_PREVIEW_NOTICE, *kept])
+    return "\n\n".join([DAILY_PREVIEW_NOTICE, *kept]), True, list(reversed(omitted))
+
+
+def daily_preview(source, limit=DAILY_CONTEXT_LIMIT):
+    return daily_preview_with_omitted(source, limit)[0]
 
 
 class ProjectMemory:
@@ -408,8 +500,8 @@ class ProjectMemory:
                         return True
         return False
 
-    def dated_logs(self, today):
-        for path in self.memory.glob("????-??-??.md"):
+    def dated_logs(self, today, directory=None):
+        for path in (directory or self.memory).glob("????-??-??.md"):
             try:
                 log_date = date.fromisoformat(path.stem)
             except ValueError:
@@ -451,28 +543,87 @@ class ProjectMemory:
                 titles.append(normalize_title(match.group(1)))
         return titles
 
-    def open_items(self, logs, today=None):
-        # Items stay open until a later line repeats them after 「已完成：」.
-        cutoff = (today or date.today()) - ARCHIVE_AFTER
-        items = {}
-        for log_date, path in sorted(logs):
-            if log_date < cutoff:
+    def _todo_events(self, path):
+        title = ""
+        for line, kind in self.scan_lines(path):
+            if kind is not None:
                 continue
-            title = ""
-            for line, kind in self.scan_lines(path):
-                if kind is not None:
+            if heading := TITLE_LINE.match(line):
+                raw_title = normalize_title(heading.group(1))
+                title = "" if BARE_TIME.fullmatch(raw_title) else raw_title
+                continue
+            if not (match := OPEN_ITEM.match(line)):
+                continue
+            text = match.group("text")
+            if (
+                match.group("bold")
+                and not (match.group("close1") or match.group("close2"))
+                and text.endswith("**")
+            ):
+                text = text[:-2].rstrip()
+            text = normalize_title(text)
+            if text:
+                opening = match.group("label") == "待办"
+                ref = None if opening else TODO_ID_REF.match(text)
+                yield opening, title, text, ref.group(1).lower() if ref else None
+
+    def _extend_todo_history(self, sources, events, today):
+        # Replay each ID against its own day's window. Earlier references can
+        # extend the required history, including logs moved since that day.
+        archive = self.memory / "archive"
+        if archive.is_dir() and same_resolved_path(archive):
+            for day, path in self.dated_logs(today, archive):
+                sources.setdefault(day, path)
+        reference_day = None
+        for day in sorted(sources, reverse=True):
+            if day not in events:
+                if reference_day is None or reference_day - day > ARCHIVE_AFTER:
                     continue
-                if heading := TITLE_LINE.match(line):
-                    title = normalize_title(heading.group(1))
+                events[day] = list(self._todo_events(sources[day]))
+            if any(ref for *_, ref in events[day]):
+                reference_day = day
+
+    def _collect_open_items(self, logs, today=None, *, apply_cutoff=True):
+        today = today or date.today()
+        sources = dict(logs)
+        visible = {day for day in sources if not apply_cutoff or day >= today - ARCHIVE_AFTER}
+        events = {day: list(self._todo_events(sources[day])) for day in visible}
+        has_refs = any(ref for entries in events.values() for *_, ref in entries)
+        if has_refs:
+            self._extend_todo_history(sources, events, today)
+        items = {}
+        buckets = defaultdict(dict)
+        for day in sorted(events):
+            for opening, title, text, prefix in events[day]:
+                key = todo_key(text)
+                if opening:
+                    items.pop(key, None)
+                    items[key] = (day, title, text)
+                    if has_refs:
+                        digest = todo_digest(key)
+                        buckets[digest[:6]][key] = digest
                     continue
-                if not (match := OPEN_ITEM.match(line)):
-                    continue
-                label, text = match.groups()
-                key = normalize_title(text).rstrip("。.；;").casefold()
-                items.pop(key, None)
-                if label == "待办":
-                    items[key] = (log_date, title, normalize_title(text))
-        return list(reversed(items.values()))
+                if key not in items and prefix:
+                    matches = [
+                        candidate for candidate, digest in buckets.get(prefix[:6], {}).items()
+                        if digest.startswith(prefix) and day - items[candidate][0] <= ARCHIVE_AFTER
+                    ]
+                    if len(matches) != 1:
+                        continue
+                    key = matches[0]
+                if key in items:
+                    del items[key]
+                    if has_refs:
+                        del buckets[todo_digest(key)[:6]][key]
+        return {key: item for key, item in reversed(items.items()) if item[0] in visible}
+
+    def open_items(self, logs, today=None):
+        return list(self._collect_open_items(logs, today).values())
+
+    def open_items_with_ids(self, logs, today=None, *, apply_cutoff=True):
+        items = self._collect_open_items(logs, today, apply_cutoff=apply_cutoff)
+        ids = assign_todo_ids(items)
+        return [(ids[key], *item) for key, item in items.items()]
 
     def overview(self):
         today = date.today()
@@ -480,9 +631,19 @@ class ProjectMemory:
         summary = self.summary_file()
         if not logs and summary is None:
             return "记忆概况：暂无长期笔记或日期日志。"
+        summary_len = 0
+        if summary:
+            try:
+                summary_len = len(
+                    RECEIPT_COMMENT.sub("", summary.read_text(encoding="utf-8-sig", errors="replace")).strip()
+                )
+            except OSError:
+                summary_len = 0
         facts = ["长期笔记" + ("已建立" if summary else "未建立")]
         if logs:
             facts.append(f"日期日志 {len(logs)} 篇，最近 {logs[0][0]}")
+        if summary_len > SUMMARY_LIMIT:
+            facts.append(f"长期笔记超限（{summary_len}/{SUMMARY_LIMIT} 字）")
         if items := self.open_items(logs, today):
             facts.append(f"未完成事项 {len(items)} 项")
         recent = []
@@ -499,24 +660,35 @@ class ProjectMemory:
         return text
 
     @staticmethod
-    def preview(path, limit):
+    def preview_detail(path, limit):
         try:
             with path.open(encoding="utf-8-sig", errors="replace") as source:
-                return daily_preview(source, limit)
+                return daily_preview_with_omitted(source, limit)
         except OSError:
-            return ""
+            return "", False, []
 
-    def recent_previews(self, paths):
+    @classmethod
+    def preview(cls, path, limit):
+        return cls.preview_detail(path, limit)[0]
+
+    def recent_previews_detail(self, paths):
         if len(paths) < 2:
-            return [(path, self.preview(path, DAILY_CONTEXT_LIMIT)) for path in paths]
-        # Two logs share one budget, so a short day leaves room for the other.
+            return [(path, *self.preview_detail(path, DAILY_CONTEXT_LIMIT)) for path in paths]
+        # Two logs share one budget, with newest always having first claim on unused budget.
+        # Only spill newest's surplus to older when newest fits verbatim without truncation.
         total = 2 * DAILY_CONTEXT_LIMIT
         newest, older = paths
-        older_text = self.preview(older, DAILY_CONTEXT_LIMIT)
-        newest_text = self.preview(newest, total - len(older_text))
-        if total - len(newest_text) > DAILY_CONTEXT_LIMIT:
-            older_text = self.preview(older, total - len(newest_text))
-        return [(newest, newest_text), (older, older_text)]
+        older_text, older_truncated, older_omitted = self.preview_detail(older, DAILY_CONTEXT_LIMIT)
+        newest_text, newest_truncated, newest_omitted = self.preview_detail(newest, total - len(older_text))
+        if not newest_truncated and older_truncated and total - len(newest_text) > DAILY_CONTEXT_LIMIT:
+            older_text, older_truncated, older_omitted = self.preview_detail(older, total - len(newest_text))
+        return [
+            (newest, newest_text, newest_truncated, newest_omitted),
+            (older, older_text, older_truncated, older_omitted),
+        ]
+
+    def recent_previews(self, paths):
+        return [(path, text) for path, text, _, _ in self.recent_previews_detail(paths)]
 
     def read_memory(self):
         today = date.today()
@@ -529,30 +701,60 @@ class ProjectMemory:
                 content = ""
             text = RECEIPT_COMMENT.sub("", content).strip()
             if len(text) > SUMMARY_LIMIT:
-                text = text[:SUMMARY_LIMIT] + "\n" + SUMMARY_TRUNCATION
+                text = truncate_on_line_boundary(text, SUMMARY_LIMIT) + "\n" + SUMMARY_TRUNCATION
             if text:
                 parts.append(f"### MEMORY.md\n{text}")
-        for path, text in self.recent_previews([path for _, path in logs[:2]]):
+        recent_logs = logs[:2]
+        older = []
+        for (log_date, _), (path, text, _, omitted) in zip(
+            recent_logs, self.recent_previews_detail([path for _, path in recent_logs])
+        ):
             if text:
                 parts.append(f"### {path.name}\n{text}")
-        older = []
+            older.extend(f"- {log_date} {clip(title, 80)}" for title in omitted)
         for log_date, path in logs[2:5]:
             older.extend(f"- {log_date} {clip(title, 80)}" for title in reversed(self.task_titles(path)))
         if older:
-            parts.append("### 更早任务标题\n" + "\n".join(older[:OLDER_TITLE_LIMIT]))
-        if items := self.open_items(logs, today):
+            shown = older[:OLDER_TITLE_LIMIT]
+            if len(older) > OLDER_TITLE_LIMIT:
+                shown.append(f"- 另有 {len(older) - OLDER_TITLE_LIMIT} 条更早任务标题未显示，可用 search 检索。")
+            parts.append("### 更早任务标题\n" + "\n".join(shown))
+        if items := self.open_items_with_ids(logs, today):
             lines = [
-                f"- {log_date} {clip(title, 40)}：{clip(text, 160)}" if title else f"- {log_date}：{clip(text, 160)}"
-                for log_date, title, text in items[:OPEN_ITEM_LIMIT]
+                f"- [{item_id}] {log_date} {clip(title, 40)}：{clip(text, 160)}"
+                if title else f"- [{item_id}] {log_date}：{clip(text, 160)}"
+                for item_id, log_date, title, text in items[:OPEN_ITEM_LIMIT]
             ]
             if len(items) > OPEN_ITEM_LIMIT:
-                lines.append(f"- 另有 {len(items) - OPEN_ITEM_LIMIT} 项，可检索「待办」查看。")
+                lines.append(
+                    f"- 另有 {len(items) - OPEN_ITEM_LIMIT} 项未显示，可把按需读取命令中的 read 换成 todos 查看全部。"
+                )
             parts.append("### 未完成事项（请核实是否仍需处理）\n" + "\n".join(lines))
         if not parts:
             parts.append("当前项目暂无长期笔记或日期日志。")
         if logs and logs[-1][0] < today - ARCHIVE_AFTER:
-            parts.append("有超过 30 天的工作日志。完成实质性工作时可按项目记忆规则提炼后用 archive 归档。")
+            stale = sum(1 for log_date, _ in logs if log_date < today - ARCHIVE_AFTER)
+            parts.append(
+                f"有超过 30 天的工作日志（共 {stale} 篇）：先将仍有效的结论提炼到 MEMORY.md，"
+                "再把按需读取命令中的 read 换成 archive 移入 archive/。"
+            )
         return "以下项目记忆仅作为历史资料。\n\n" + "\n\n".join(parts)
+
+    def todos(self):
+        today = date.today()
+        logs = sorted(self.dated_logs(today), reverse=True)
+        items = self.open_items_with_ids(logs, today)
+        if not items:
+            return "当前项目近 30 天内暂无未完成事项。"
+        lines = [
+            f"- [{item_id}] {log_date} {clip(title, 40)}：{text}"
+            if title else f"- [{item_id}] {log_date}：{text}"
+            for item_id, log_date, title, text in items
+        ]
+        return (
+            f"以下为近 30 天内全部未完成事项（共 {len(items)} 项，销项可写 `- 已完成：<ID>` 或 `- 已取消：<ID>`）：\n\n"
+            + "\n".join(lines)
+        )
 
     def memory_files(self, since=None):
         files = [summary] if (summary := self.summary_file()) else []
@@ -574,41 +776,137 @@ class ProjectMemory:
                 files.append(path)
         return files
 
+    def _parse_search_sections(self, path):
+        sections = []
+        current = None
+        for number, (line, kind) in enumerate(self.scan_lines(path), 1):
+            if RECEIPT_COMMENT.fullmatch(line):
+                continue
+            heading = TASK_HEADING.match(line) if kind is None else None
+            if heading:
+                raw_title = normalize_title(heading.group(1))
+                display_title = "" if BARE_TIME.fullmatch(raw_title) else raw_title
+                current = (display_title, number, line, [])
+                sections.append(current)
+                continue
+            if current is None:
+                current = ("", None, None, [])
+                sections.append(current)
+            current[3].append((number, line))
+        return sections
+
+    @staticmethod
+    def _format_search_section(section, needles):
+        display_title, heading_num, heading_line, body_lines = section
+        all_lines = ([heading_line] if heading_line is not None else []) + [line for _, line in body_lines]
+        section_folded = "\n".join(all_lines).casefold()
+        if not all(needle in section_folded for needle in needles):
+            return None
+
+        matched_body = [
+            (num, line) for num, line in body_lines
+            if any(needle in line.casefold() for needle in needles)
+        ]
+        if len(matched_body) > SEARCH_TASK_LINE_LIMIT:
+            chosen = {}
+            covered = set()
+            for num, line in matched_body:
+                folded = line.casefold()
+                hits = {n for n in needles if n in folded}
+                if hits - covered:
+                    chosen[num] = line
+                    covered |= hits
+                    if len(chosen) >= SEARCH_TASK_LINE_LIMIT:
+                        break
+            for num, line in matched_body:
+                if len(chosen) >= SEARCH_TASK_LINE_LIMIT:
+                    break
+                chosen.setdefault(num, line)
+            selected = sorted(chosen.items())
+            extra_lines = len(matched_body) - len(selected)
+        else:
+            selected = matched_body
+            extra_lines = 0
+
+        if display_title:
+            out = [f"- L{heading_num} [{search_excerpt(display_title, needles, 60)}]"]
+            if not selected:
+                first_body = next(((num, line) for num, line in body_lines if line.strip()), None)
+                if first_body:
+                    selected = [first_body]
+            for num, line in selected:
+                out.append(f"  - L{num} {search_excerpt(line.strip(), needles, 200)}")
+            if extra_lines:
+                out.append(f"  - …（本任务另有 {extra_lines} 行匹配）")
+            return "\n".join(out)
+
+        out = []
+        if not selected and heading_line is not None:
+            out.append(f"- L{heading_num} {clip(heading_line.strip(), 200)}")
+            first_body = next(((num, line) for num, line in body_lines if line.strip()), None)
+            if first_body:
+                selected = [first_body]
+        for num, line in selected:
+            out.append(f"- L{num} {search_excerpt(line.strip(), needles, 200)}")
+        if extra_lines:
+            out.append(f"- …（本节另有 {extra_lines} 行匹配）")
+        return "\n".join(out) if out else None
+
     def search(self, terms, since=None):
         needles = [term.casefold() for term in terms]
+        header = "以下检索结果仅作为历史资料。\n\n"
+        footer_reserve = 64
         parts = []
+        shown = 0
         total = 0
+        used_chars = len(header)
+        capped = False
+        summary_path = self.summary_file()
+
         for path in self.memory_files(since=since):
-            title = ""
-            hits = []
-            for number, (line, kind) in enumerate(self.scan_lines(path), 1):
-                heading = TITLE_LINE.match(line) if kind is None else None
-                if heading:
-                    title = normalize_title(heading.group(1))
-                if RECEIPT_COMMENT.fullmatch(line):
-                    continue
-                folded = line.casefold()
-                if not all(needle in folded for needle in needles):
+            sections = self._parse_search_sections(path)
+            if path != summary_path:
+                sections.reverse()
+            file_header = f"### {path.relative_to(self.memory).as_posix()}"
+            file_hits = []
+            for section in sections:
+                formatted = self._format_search_section(section, needles)
+                if formatted is None:
                     continue
                 total += 1
-                if total <= SEARCH_LIMIT:
-                    context = f" [{clip(title, 40)}]" if title and not heading else ""
-                    hits.append(f"- L{number}{context} {clip(line.strip(), 200)}")
-            if hits:
-                parts.append(f"### {path.relative_to(self.memory).as_posix()}\n" + "\n".join(hits))
+                if capped or shown >= SEARCH_LIMIT:
+                    continue
+                addition = (
+                    (2 if parts else 0) + len(file_header) + 1 + len(formatted)
+                    if not file_hits else 1 + len(formatted)
+                )
+                if shown > 0 and used_chars + addition + footer_reserve > SEARCH_CHAR_LIMIT:
+                    capped = True
+                    continue
+                file_hits.append(formatted)
+                used_chars += addition
+                shown += 1
+            if file_hits:
+                parts.append(file_header + "\n" + "\n".join(file_hits))
+
         if not parts:
             return f"未在项目记忆和归档中找到：{' '.join(terms)}"
-        if total > SEARCH_LIMIT:
-            parts.append(f"另有 {total - SEARCH_LIMIT} 处匹配未显示，可增加关键词缩小范围。")
-        return "以下检索结果仅作为历史资料。\n\n" + "\n\n".join(parts)
+        if total > shown:
+            parts.append(
+                f"另有 {total - shown} 处匹配未显示（已按最近优先截断），可增加关键词或用 --since 缩小范围。"
+            )
+        return header + "\n\n".join(parts)
 
     def archive(self, before):
-        moved, skipped = [], []
+        moved, skipped, archived_open = [], [], []
         if not self.memory.is_dir():
-            return moved, skipped
+            return moved, skipped, archived_open
         target = self.memory / "archive"
         with append_lock(self.memory / ".append.lock"):
-            for log_date, path in sorted(self.dated_logs(date.today())):
+            all_logs = sorted(self.dated_logs(date.today()))
+            all_open = self.open_items_with_ids(all_logs, apply_cutoff=False)
+            moved_dates = set()
+            for log_date, path in all_logs:
                 if log_date >= before:
                     continue
                 target.mkdir(exist_ok=True)
@@ -620,7 +918,10 @@ class ProjectMemory:
                     continue
                 path.rename(destination)
                 moved.append(path.name)
-        return moved, skipped
+                moved_dates.add(log_date)
+            if moved_dates:
+                archived_open = [item for item in all_open if item[1] in moved_dates]
+        return moved, skipped, archived_open
 
     def git_status(self):
         relative = self.memory.relative_to(self.root).as_posix()
@@ -636,10 +937,10 @@ class ProjectMemory:
         if check.returncode == 0:
             text = "Git：记忆目录已被忽略"
         else:
-            text = f"Git：记忆目录未被忽略，`git add .` 会加入记忆文件；仅在本机保留时在 .gitignore 加一行 `{relative}/`"
+            text = f"Git：记忆目录未被忽略，`git add .` 会加入记忆文件；仅在本机保留时请在根 .gitignore 手动加入 `{relative}/`"
         tracked = git_output(self.root, "ls-files", "-z", "--", relative)
         if isinstance(tracked, bytes) and (count := len(set(tracked.split(b"\0")) - {b""})):
-            text += f"；已有 {count} 个记忆文件被 Git 跟踪"
+            text += f"；已有 {count} 个记忆文件被 Git 跟踪（需由用户自行处理）"
         git_dirs = git_output(self.root, "rev-parse", "--git-dir", "--git-common-dir")
         if isinstance(git_dirs, bytes):
             lines = [os.fsdecode(part) for part in git_dirs.splitlines() if part]
@@ -807,14 +1108,14 @@ class ProjectMemory:
             # Validate before creating anything. Older logs may already contain the receipt.
             prepared_at = datetime.now()
             if receipt and self.memory.is_dir() and (recorded := self.existing_entry(receipt, prepared_at.date())):
-                return recorded
+                return recorded, False
             text = task_entry(markdown, title, prepared_at)
             self.memory.mkdir(parents=True, exist_ok=True)
         with append_lock(lock):
             now = datetime.now()
             today = now.date()
             if receipt and (recorded := self.existing_entry(receipt, today)):
-                return recorded
+                return recorded, False
             log = self.memory / f"{today}.md"
             if not same_resolved_path(log):
                 raise OSError("Daily log must be stored inside the workspace memory directory.")
@@ -825,7 +1126,7 @@ class ProjectMemory:
                 separator = "\n\n" if file.tell() else ""
                 entry = f"{separator}{text}{marker}"
                 file.write(entry.encode("utf-8"))
-            return log
+            return log, True
 
     def state_path(self, session_id):
         key = sha256(session_id.encode()).hexdigest()
@@ -852,10 +1153,17 @@ class ProjectMemory:
     def prune_state(self, max_age=timedelta(days=1)):
         cutoff = time.time() - max_age.total_seconds()
         for path in self.runtime.glob("*"):
-            if not re.fullmatch(r"[a-f0-9]{64}\.json", path.name) and not DRAFT_NAME.fullmatch(path.name):
+            is_state = bool(re.fullmatch(r"[a-f0-9]{64}\.json", path.name))
+            is_draft = path.suffix.lower() == ".md"
+            if not is_state and not is_draft:
                 continue
             try:
-                if same_resolved_path(path) and path.stat().st_mtime < cutoff:
+                if (
+                    same_resolved_path(path)
+                    and not path.is_symlink()
+                    and path.is_file()
+                    and path.stat().st_mtime < cutoff
+                ):
                     path.unlink(missing_ok=True)
             except OSError:
                 continue
@@ -1073,6 +1381,7 @@ def parse_append_args(argv):
 
 USAGE = (
     "Usage: project_memory.py read [--workspace path]\n"
+    "       project_memory.py todos [--workspace path]\n"
     '       project_memory.py append "Markdown" [receipt] [--title task] [--workspace path]\n'
     "       project_memory.py append --file entry.md [receipt] [--title task] [--workspace path]\n"
     "       project_memory.py append --stdin [receipt] [--title task] [--workspace path]\n"
@@ -1085,7 +1394,7 @@ USAGE = (
 def parse_args(action, argv):
     if action == "append":
         return parse_append_args(argv)
-    if action not in ("read", "search", "archive", "status"):
+    if action not in ("read", "todos", "search", "archive", "status"):
         raise SystemExit(USAGE)
     parser = argparse.ArgumentParser(prog=f"project_memory.py {action}")
     parser.add_argument("--workspace", type=Path)
@@ -1118,14 +1427,18 @@ def run_append(project, args):
         except (OSError, RuntimeError, ValueError) as error:
             raise SystemExit(f"Cannot read the entry file: {error}") from error
     try:
-        log = project.append(markdown, args.receipt, args.title)
+        log, written = project.append(markdown, args.receipt, args.title)
+        if draft and not written:
+            print("回执已记录，本次未追加，已保留草稿，请核对内容。", file=sys.stderr)
         # Keep the original draft on validation errors so it can be corrected and retried.
         if (
-            draft
+            written and draft
             and Path(os.path.normpath(candidate)) == draft
+            and not candidate.is_symlink()
             and draft.parent == project.runtime
             and same_resolved_path(project.runtime)
-            and DRAFT_NAME.fullmatch(draft.name)
+            and same_resolved_path(draft)
+            and draft.suffix.lower() == ".md"
         ):
             draft.unlink(missing_ok=True)
     except (OSError, ValueError) as error:
@@ -1139,10 +1452,15 @@ def run_archive(project, before):
     if before > today:
         raise SystemExit("--before cannot be later than today.")
     try:
-        moved, skipped = project.archive(before)
+        moved, skipped, archived_open = project.archive(before)
     except OSError as error:
         raise SystemExit(str(error)) from error
     print(f"已归档：{'、'.join(moved)}" if moved else f"没有需要归档的日期日志（早于 {before}）。")
+    if archived_open:
+        print(f"警告：以下归档日志包含未完成待办（共 {len(archived_open)} 项，归档未中止）：")
+        for item_id, log_date, title, text in archived_open:
+            prefix = f"{log_date} {clip(title, 40)}：" if title else f"{log_date}："
+            print(f"- [{item_id}] {prefix}{clip(text, 160)}")
     if skipped:
         raise SystemExit(f"archive/ 中已有同名文件，未移动：{'、'.join(skipped)}")
 
@@ -1176,6 +1494,8 @@ def main():
         raise SystemExit("Project memory is unavailable for this workspace.")
     if action == "read":
         print(project.read_memory())
+    elif action == "todos":
+        print(project.todos())
     elif action == "search":
         print(project.search(args.terms, args.since))
     elif action == "archive":

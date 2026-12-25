@@ -545,11 +545,12 @@ class ProjectMemoryHooks(unittest.TestCase):
             encoding="utf-8",
         )
         text = self.read()
-        excerpt = text.split(f"### {self.log.name}\n", 1)[1]
+        excerpt, older_titles = text.split(f"### {self.log.name}\n", 1)[1].split("\n\n### 更早任务标题\n", 1)
         self.assertLessEqual(len(excerpt), 1500)
         self.assertNotIn("较早任务", excerpt)
         self.assertIn("## 修改导出\n\n- 决策：拆分验证入口", excerpt)
         self.assertIn("## 核对输出\n\n- 验证：通过\n- 后续：补文档", excerpt)
+        self.assertEqual(older_titles, f"- {date.today()} 较早任务")
 
     def test_oversized_task_retains_title_and_tail_without_fenced_payload(self):
         self.memory.mkdir(parents=True)
@@ -580,12 +581,14 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertGreater(len(tail) + len(marker), 65536)
         self.append("duplicate", receipt)
         self.assertEqual(self.log.stat().st_size, len(prefix + marker + tail))
-        text = self.read().split(f"### {self.log.name}\n", 1)[1]
-        self.assertLessEqual(len(text), 1500)
-        self.assertIn("## Newest", text)
-        self.assertIn("result", text)
-        self.assertNotIn("hidden", text)
-        self.assertNotIn(receipt, text)
+        excerpt, older_titles = self.read().split(f"### {self.log.name}\n", 1)[1].split("\n\n### 更早任务标题\n", 1)
+        self.assertLessEqual(len(excerpt), 1500)
+        self.assertIn("## Newest", excerpt)
+        self.assertIn("result", excerpt)
+        self.assertNotIn("hidden", excerpt)
+        self.assertNotIn("hidden", older_titles)
+        self.assertNotIn(receipt, excerpt)
+        self.assertEqual(older_titles, f"- {date.today()} Old")
 
     def test_visible_log_size_excludes_receipts_and_trailing_whitespace(self):
         self.memory.mkdir(parents=True)
@@ -997,9 +1000,15 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn(f"[{titles[1]}]", project.search(["核对列名"]))
         self.assertIn("### 验证", self.read())
         self.assertEqual(len(list(hooks.recent_log_sections(saved.splitlines()))), 2)
+        with self.assertRaisesRegex(ValueError, "多个二级标题（##）"):
+            hooks.task_entry("## 兼容\n## 内容\n说明\n## 验证\n通过", None, datetime(2026, 1, 1))
         self.assertEqual(
-            hooks.task_entry("## 兼容\n## 内容\n说明\n## 验证\n通过", None, datetime(2026, 1, 1)),
+            hooks.task_entry("## 兼容\n### 内容\n说明\n### 验证\n通过", None, datetime(2026, 1, 1)),
             "## 00:00 兼容\n\n### 内容\n说明\n### 验证\n通过",
+        )
+        self.assertEqual(
+            hooks.task_entry("## 兼容\n## 内容\n说明\n## 验证\n通过", "显式标题", datetime(2026, 1, 1)),
+            "## 00:00 显式标题\n\n### 内容\n说明\n### 验证\n通过",
         )
 
     def test_append_batch_validation_keeps_draft_for_retry_and_skips_partial_write(self):
@@ -1340,6 +1349,653 @@ class ProjectMemoryHooks(unittest.TestCase):
             ["git", "worktree", "remove", "--force", str(linked)], cwd=self.workspace, capture_output=True,
         ))
         self.assertIn("独立 Git worktree", run_status(cwd=linked))
+
+    def test_duplicate_receipt_preserves_unwritten_runtime_drafts(self):
+        receipt = "d" * 32
+        self.append("# 已存任务\n- 第一次写入", receipt)
+        saved = self.log.read_bytes()
+        runtime = self.memory.parent / ".hook-state"
+        runtime.mkdir(exist_ok=True)
+        for name in ("review.md", f"{receipt}.md"):
+            with self.subTest(name=name):
+                draft = runtime / name
+                original = "# 另一项任务\n- 内容尚未写入".encode("utf-8-sig")
+                draft.write_bytes(original)
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), "append", "--file", str(draft), receipt],
+                    cwd=self.workspace, check=True, capture_output=True, encoding="utf-8",
+                )
+                self.assertEqual(self.log.read_bytes(), saved)
+                self.assertTrue(draft.exists())
+                self.assertEqual(draft.read_bytes(), original)
+                self.assertEqual(result.stdout.strip(), self.log.relative_to(self.workspace).as_posix())
+                self.assertIn("未追加", result.stderr)
+                self.assertIn("保留", result.stderr)
+                # Exercise the early receipt check without an existing lock as well.
+                (self.memory / ".append.lock").unlink(missing_ok=True)
+
+    def test_search_legacy_h1_boundaries_and_fenced_headings(self):
+        self.memory.mkdir(parents=True)
+        self.log.write_text(
+            "# 09:00 Alpha\n- apple\n# 10:00 Beta\n- orange\n"
+            "~~~md\n# 示例\n~~~\n- pear\n## 11:00 Gamma\n- kiwi\n",
+            encoding="utf-8",
+        )
+        project = hooks.ProjectMemory(self.workspace)
+        for terms in (["apple", "orange"], ["pear", "kiwi"]):
+            self.assertIn("未在项目记忆和归档中找到", project.search(terms))
+        result = project.search(["Beta", "orange", "pear"])
+        self.assertIn("[10:00 Beta]", result)
+        self.assertIn("L4 - orange", result)
+        self.assertIn("L8 - pear", result)
+
+    def test_search_retains_match_in_clipped_title(self):
+        self.memory.mkdir(parents=True)
+        self.log.write_text(
+            "## 09:00 " + "ß" * 80 + "Needle" + "文" * 80 + "\n- 摘要\n"
+            "# 10:00 " + "文" * 90 + "Needle\n- 收尾\n- " + "文" * 240 + "BodyHit\n", encoding="utf-8",
+        )
+        result = hooks.ProjectMemory(self.workspace).search(["NEEDLE"])
+        self.assertEqual(result.count("Needle"), 2)
+        self.assertIn("L2 - 摘要", result)
+        self.assertIn("L4 - 收尾", result)
+        for title in re.findall(r"\[(.*)\]", result):
+            self.assertLessEqual(len(title), 60)
+            self.assertIn("…", title)
+        self.assertIn("BodyHit", hooks.ProjectMemory(self.workspace).search(["bodyhit"]))
+
+    def test_search_matches_cross_line_newest_first_bare_time_and_caps_output(self):
+        self.memory.mkdir(parents=True)
+        today = date.today()
+        (self.memory / "MEMORY.md").write_text(
+            "## 首节约定\n\n- 保留 Muse 首节记录\n\n"
+            "## 次节约定\n\n- 保留 Muse 次节记录\n",
+            encoding="utf-8",
+        )
+        (self.memory / f"{today}.md").write_text(
+            "## 09:10 早间 Muse 排查\n\n"
+            "- 仅在早间任务提及 EarlyOnly\n"
+            "- 记录 Muse 初始现象\n\n"
+            "## 10:30\n\n"
+            "- 裸时间小节包含 BareTimeToken\n\n"
+            "## 14:20 protofix1225 协议修复\n\n"
+            "- 调整 NoisePool 缓冲并核对 protocol_muse.rs\n"
+            "- 实测 RSS 内存稳定\n"
+            "```md\n## 代码块内伪标题\n- Muse\n```\n\n"
+            "## 15:54 下午 Muse 收尾\n\n"
+            + "".join(f"- 第 {i} 行 Muse 详情\n" for i in range(1, 8))
+            + "- 第 8 行包含 Muse 与 TailKeyword\n",
+            encoding="utf-8",
+        )
+        archive = self.memory / "archive"
+        archive.mkdir()
+        archived_day = today - timedelta(days=45)
+        (archive / f"{archived_day}.md").write_text(
+            "## 08:00 归档早间\n\n- 归档 Muse 早期记录\n\n"
+            "## 19:00 归档晚间\n\n- 归档 Muse 较新记录\n",
+            encoding="utf-8",
+        )
+
+        def run_search(*extra):
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "search", *extra, "--workspace", str(self.workspace)],
+                cwd=self.child, capture_output=True, encoding="utf-8", check=True,
+            ).stdout
+
+        # Cross-line heading + body AND match (case-insensitive) and cross-body-line AND match.
+        heading_body = run_search("PROTOFIX1225", "noisepool")
+        self.assertIn("[14:20 protofix1225 协议修复]", heading_body)
+        self.assertIn("NoisePool", heading_body)
+        self.assertNotIn("09:10 早间 Muse 排查", heading_body)
+
+        body_body = run_search("protocol_muse.rs", "RSS")
+        self.assertIn("[14:20 protofix1225 协议修复]", body_body)
+        self.assertIn("protocol_muse.rs", body_body)
+        self.assertIn("RSS", body_body)
+
+        # Keywords split across different sections must not match.
+        self.assertIn("未在项目记忆和归档中找到", run_search("EarlyOnly", "NoisePool"))
+
+        # Heading-only match emits the first non-empty body line.
+        heading_only = run_search("protofix1225", "协议修复")
+        self.assertIn("[14:20 protofix1225 协议修复]", heading_only)
+        self.assertIn("调整 NoisePool 缓冲", heading_only)
+
+        # Bare-time section omits noisy [10:30] tag.
+        bare = run_search("BareTimeToken")
+        self.assertIn("裸时间小节包含 BareTimeToken", bare)
+        self.assertNotIn("[10:30]", bare)
+
+        # MEMORY.md keeps document order; dated and archived logs order newest-first.
+        muse = run_search("Muse")
+        self.assertLess(muse.index("[首节约定]"), muse.index("[次节约定]"))
+        self.assertLess(muse.index("[15:54 下午 Muse 收尾]"), muse.index("[09:10 早间 Muse 排查]"))
+        self.assertLess(muse.index("[19:00 归档晚间]"), muse.index("[08:00 归档早间]"))
+        self.assertNotIn("代码块内伪标题", muse)
+
+        # Per-section line cap covers all keywords even when one keyword appears after line 6.
+        capped_lines = run_search("Muse", "TailKeyword")
+        self.assertIn("TailKeyword", capped_lines)
+        self.assertIn("本任务另有 2 行匹配", capped_lines)
+
+        # SEARCH_CHAR_LIMIT caps total output and retains newest tasks first.
+        big_day = today - timedelta(days=1)
+        sections = [
+            f"## {9 + i // 6:02d}:{(i % 6) * 10:02d} 大日志任务 {i:02d}\n\n"
+            f"- CharCapNeedle 摘要 {'甲' * 180}\n"
+            f"- CharCapNeedle 详情 {'乙' * 180}\n"
+            for i in range(25)
+        ]
+        (self.memory / f"{big_day}.md").write_text("\n".join(sections), encoding="utf-8")
+        char_capped = run_search("CharCapNeedle")
+        self.assertLessEqual(len(char_capped), hooks.SEARCH_CHAR_LIMIT)
+        self.assertIn("大日志任务 24", char_capped)
+        self.assertNotIn("大日志任务 00", char_capped)
+        self.assertIn("已按最近优先截断", char_capped)
+
+        # SEARCH_LIMIT (40) caps section count and retains newest sections first.
+        many_day = today - timedelta(days=2)
+        short_sections = [
+            f"## {8 + i // 6:02d}:{(i % 6) * 10:02d} 计数任务 {i:02d}\n\n- CountCapNeedle #{i:02d}\n"
+            for i in range(45)
+        ]
+        (self.memory / f"{many_day}.md").write_text("\n".join(short_sections), encoding="utf-8")
+        count_capped = run_search("CountCapNeedle")
+        self.assertIn("计数任务 44", count_capped)
+        self.assertIn("计数任务 05", count_capped)
+        self.assertNotIn("计数任务 04", count_capped)
+        self.assertIn("另有 5 处匹配未显示（已按最近优先截断）", count_capped)
+
+    def test_todos_cli_short_id_closure_cancel_bold_and_collision_safety(self):
+        def run_todos(cwd=None, workspace=None):
+            cmd = [sys.executable, str(SCRIPT), "todos"]
+            if workspace:
+                cmd.extend(("--workspace", str(workspace)))
+            return subprocess.run(
+                cmd, cwd=cwd or self.workspace, capture_output=True, encoding="utf-8", check=True,
+            ).stdout
+
+        # Empty workspace reports no open todos without creating .workbuddy.
+        self.assertIn("暂无未完成事项", run_todos())
+        self.assertFalse((self.workspace / ".workbuddy").exists())
+
+        self.memory.mkdir(parents=True)
+        today = date.today()
+        yesterday = today - timedelta(days=1)
+        (self.memory / f"{today - timedelta(days=35)}.md").write_text(
+            "## 10:00 过期任务\n\n- 待办：超过 30 天不展示\n", encoding="utf-8",
+        )
+        # Create 10 open items covering bold variants and closure modes.
+        long_detail = "长说明" + "文" * 70
+        (self.memory / f"{yesterday}.md").write_text(
+            "## 10:00 待办汇总\n\n"
+            "- **待办：整行加粗不应残留尾星号**\n"
+            "- **待办：**标签加粗但保留 **尾部加粗**\n"
+            "- **待办**：冒号外加粗保留 **内联强调**\n"
+            "- **待办：包含 **重点** 的整行加粗**\n"
+            "- 待办：用短ID附简注关闭\n"
+            "- 待办：用短ID取消该项\n"
+            "- 待办：用精确原文取消该项。\n"
+            "- 待办：用兼容精确原文关闭\n"
+            "- 待办：保留用于溢出列表验证一\n"
+            f"- 待办：{long_detail}\n",
+            encoding="utf-8",
+        )
+
+        # read() caps at 8 items with [<id>] and points overflow hint to todos.
+        loaded = self.read()
+        open_section = loaded.split("### 未完成事项（请核实是否仍需处理）\n", 1)[1]
+        self.assertIn("另有 2 项未显示，可把按需读取命令中的 read 换成 todos 查看全部。", open_section)
+        self.assertRegex(open_section, r"(?m)^- \[[0-9a-f]{6}\] ")
+
+        # todos CLI lists all 10 items with [<id>] and full text, and parses bold lines cleanly.
+        all_todos = run_todos(cwd=self.child, workspace=self.workspace)
+        self.assertIn("共 10 项", all_todos)
+        self.assertIn(long_detail, all_todos)
+        self.assertNotIn("超过 30 天不展示", all_todos)
+        self.assertIn("整行加粗不应残留尾星号\n", all_todos)
+        self.assertNotIn("整行加粗不应残留尾星号**", all_todos)
+        self.assertIn("标签加粗但保留 **尾部加粗**", all_todos)
+        self.assertIn("冒号外加粗保留 **内联强调**", all_todos)
+        self.assertIn("包含 **重点** 的整行加粗\n", all_todos)
+
+        project = hooks.ProjectMemory(self.workspace)
+        id_by_text = {
+            text: item_id
+            for item_id, _, _, text in project.open_items_with_ids(list(project.dated_logs(today)), today)
+        }
+        self.assertEqual(len(id_by_text), 10)
+        close_note_id = id_by_text["用短ID附简注关闭"]
+        cancel_id = id_by_text["用短ID取消该项"]
+        bold_id = id_by_text["整行加粗不应残留尾星号"]
+
+        # Close via short ID (+ trailing note, bracketed/uppercase), cancel via ID & exact text,
+        # and close via legacy exact text.
+        self.append(
+            "# 销项与取消\n"
+            f"- 已完成：{close_note_id} 已在本次回归验证通过\n"
+            f"- 已取消：[{cancel_id.upper()}]，方案调整不再需要\n"
+            "- 已取消：用精确原文取消该项\n"
+            "- 已完成：用兼容精确原文关闭。\n"
+            f"- **已完成：{bold_id}**\n"
+            f"- 已完成：{id_by_text['保留用于溢出列表验证一']}xyz_not_boundary\n"
+        )
+        after_todos = run_todos()
+        self.assertIn("共 5 项", after_todos)
+        for closed in (
+            "用短ID附简注关闭",
+            "用短ID取消该项",
+            "用精确原文取消该项",
+            "用兼容精确原文关闭",
+            "整行加粗不应残留尾星号",
+        ):
+            self.assertNotIn(closed, after_todos)
+        # Non-boundary suffix after ID must not falsely close an item.
+        self.assertIn("保留用于溢出列表验证一", after_todos)
+
+        # Prefix collision safety: assign_todo_ids extends colliding IDs and ambiguous prefix refuses to close.
+        collision_dir = self.root / "collision-ws"
+        collision_mem = collision_dir / ".workbuddy" / "memory"
+        collision_mem.mkdir(parents=True)
+        log_path = collision_mem / f"{today}.md"
+        log_path.write_text(
+            "## 10:00 冲突测试\n\n"
+            "- 待办：冲突项甲\n"
+            "- 待办：冲突项乙\n"
+            "- 待办：无冲突项\n",
+            encoding="utf-8",
+        )
+        real_sha256 = hooks.sha256
+
+        class FakeDigest:
+            def __init__(self, hex_value):
+                self._hex = hex_value
+
+            def hexdigest(self):
+                return self._hex
+
+        def colliding_sha256(data):
+            decoded = data.decode("utf-8")
+            if decoded == hooks.todo_key("冲突项甲"):
+                return FakeDigest("abcdef1" + "0" * 57)
+            if decoded == hooks.todo_key("冲突项乙"):
+                return FakeDigest("abcdef2" + "0" * 57)
+            if decoded == hooks.todo_key("无冲突项"):
+                return FakeDigest("1234569" + "0" * 57)
+            return real_sha256(data)
+
+        collision_project = hooks.ProjectMemory(collision_dir)
+        with patch.object(hooks, "sha256", side_effect=colliding_sha256):
+            items = collision_project.open_items_with_ids([(today, log_path)], today)
+            ids = {text: item_id for item_id, _, _, text in items}
+            self.assertEqual(ids["冲突项甲"], "abcdef1")
+            self.assertEqual(ids["冲突项乙"], "abcdef2")
+            self.assertEqual(ids["无冲突项"], "123456")
+
+            # Ambiguous 6-char prefix refuses to close either colliding item.
+            with log_path.open("a", encoding="utf-8") as handle:
+                handle.write("\n## 11:00 模糊销项\n\n- 已完成：abcdef\n")
+            after_ambiguous = collision_project.open_items_with_ids([(today, log_path)], today)
+            self.assertEqual({text for _, _, _, text in after_ambiguous}, {"冲突项甲", "冲突项乙", "无冲突项"})
+
+            # Unique 7-char prefix closes only the matching item.
+            with log_path.open("a", encoding="utf-8") as handle:
+                handle.write("\n## 12:00 精确销项\n\n- 已完成：abcdef1 已确认\n")
+            after_unique = collision_project.open_items_with_ids([(today, log_path)], today)
+            self.assertEqual({text for _, _, _, text in after_unique}, {"冲突项乙", "无冲突项"})
+
+    def test_ambiguous_todo_closure_stays_ambiguous_after_expiry_and_archive(self):
+        self.memory.mkdir(parents=True)
+        today = date.today()
+        yesterday = today - timedelta(days=1)
+        old = yesterday - timedelta(days=30)
+        first = self.memory / f"{old}.md"
+        first.write_text("- 待办：甲\n", encoding="utf-8")
+        second = self.memory / f"{yesterday}.md"
+        second.write_text("- 待办：乙\n- 已完成：abcdef\n", encoding="utf-8")
+        project = hooks.ProjectMemory(self.workspace)
+
+        def remaining(day):
+            return [text for _, _, text in project.open_items(project.dated_logs(day), day)]
+
+        digests = {"甲": "abcdef1" + "0" * 57, "乙": "abcdef2" + "0" * 57}
+        with patch.object(hooks, "todo_digest", side_effect=digests.__getitem__):
+            self.assertEqual(remaining(yesterday), ["乙", "甲"])
+            self.assertEqual(remaining(today), ["乙"])
+            moved, _, warnings = project.archive(today - timedelta(days=30))
+            self.assertEqual(moved, [first.name])
+            self.assertEqual([item[-1] for item in warnings], ["甲"])
+            self.assertEqual(remaining(today), ["乙"])
+            self.assertIn("[abcdef]", project.todos())
+            # A new reference today is genuinely unambiguous.
+            self.log.write_text("- 已取消：abcdef\n", encoding="utf-8")
+            self.assertEqual(remaining(today), [])
+
+    def test_todo_overview_skips_id_assignment_and_large_list_has_unique_ids(self):
+        self.memory.mkdir(parents=True)
+        self.log.write_text("".join(f"- 待办：任务 {i}\n" for i in range(8000)), encoding="utf-8")
+        project = hooks.ProjectMemory(self.workspace)
+        with patch.object(hooks, "assign_todo_ids", side_effect=AssertionError("count needs no IDs")):
+            self.assertIn("未完成事项 8000 项", project.overview())
+            self.assertIn("未完成事项：8000 项", project.status())
+        ids = re.findall(r"(?m)^- \[([a-f0-9]{6,})\]", project.todos())
+        self.assertEqual(len(ids), 8000)
+        self.assertEqual(len(set(ids)), 8000)
+
+    def test_read_budget_fairness_and_omitted_recent_titles_ordering(self):
+        self.memory.mkdir(parents=True)
+        today = date.today()
+        yesterday = today - timedelta(days=1)
+        older_day = today - timedelta(days=3)
+        newest_log = self.memory / f"{today}.md"
+        older_log = self.memory / f"{yesterday}.md"
+
+        # Case 1: Both logs exceed 1500 -> older never exceeds 1500; newest gets remaining shared budget,
+        # and omitted titles from logs[0], logs[1], logs[2] appear newest-first in ### 更早任务标题.
+        newest_log.write_text(
+            "## 09:00 今日一\n\n- " + "甲" * 750 + "\n\n"
+            "## 10:00 今日二\n\n- " + "乙" * 750 + "\n\n"
+            "## 14:00 今日三\n\n- " + "丙" * 750 + "\n\n"
+            "## 16:00 今日四\n\n- " + "丁" * 750 + "\n",
+            encoding="utf-8",
+        )
+        older_log.write_text(
+            "## 08:00 昨日一\n\n- " + "戊" * 800 + "\n\n"
+            "## 11:00 昨日二\n\n- " + "己" * 800 + "\n\n"
+            "## 17:00 昨日三\n\n- " + "庚" * 800 + "\n",
+            encoding="utf-8",
+        )
+        (self.memory / f"{older_day}.md").write_text(
+            "## 10:00 三天前\n\n- 内容\n", encoding="utf-8",
+        )
+
+        project = hooks.ProjectMemory(self.workspace)
+        details = project.recent_previews_detail([newest_log, older_log])
+        (_, new_text, new_trunc, new_omitted), (_, old_text, old_trunc, old_omitted) = details
+        self.assertTrue(new_trunc)
+        self.assertTrue(old_trunc)
+        self.assertLessEqual(len(old_text), hooks.DAILY_CONTEXT_LIMIT)
+        self.assertLessEqual(len(new_text) + len(old_text), 2 * hooks.DAILY_CONTEXT_LIMIT)
+        self.assertEqual(new_omitted, ["10:00 今日二", "09:00 今日一"])
+        self.assertEqual(old_omitted, ["11:00 昨日二", "08:00 昨日一"])
+
+        loaded = self.read()
+        titles_block = loaded.split("### 更早任务标题\n", 1)[1].splitlines()
+        self.assertEqual(titles_block, [
+            f"- {today} 10:00 今日二",
+            f"- {today} 09:00 今日一",
+            f"- {yesterday} 11:00 昨日二",
+            f"- {yesterday} 08:00 昨日一",
+            f"- {older_day} 10:00 三天前",
+        ])
+
+        # Case 2: Small older log -> newest claims older's unused budget (> 1500 chars).
+        older_log.write_text("## 17:00 昨日简短\n\n- 只有二十字。\n", encoding="utf-8")
+        details = project.recent_previews_detail([newest_log, older_log])
+        (_, new_text, _, _), (_, old_text, old_trunc, _) = details
+        self.assertFalse(old_trunc)
+        self.assertGreater(len(new_text), hooks.DAILY_CONTEXT_LIMIT)
+        self.assertLessEqual(len(new_text) + len(old_text), 2 * hooks.DAILY_CONTEXT_LIMIT)
+        self.assertIn("10:00 今日二", new_text)
+        self.assertIn("14:00 今日三", new_text)
+        self.assertIn("16:00 今日四", new_text)
+
+        # Case 3: Small newest log fitting verbatim -> older expands past 1500 to claim unused budget.
+        newest_log.write_text("## 18:00 今日简短\n\n- 极短摘要。\n", encoding="utf-8")
+        older_log.write_text(
+            "## 08:00 昨日一\n\n- " + "戊" * 800 + "\n\n"
+            "## 11:00 昨日二\n\n- " + "己" * 800 + "\n\n"
+            "## 17:00 昨日三\n\n- " + "庚" * 800 + "\n",
+            encoding="utf-8",
+        )
+        details = project.recent_previews_detail([newest_log, older_log])
+        (_, new_text, new_trunc, _), (_, old_text, _, _) = details
+        self.assertFalse(new_trunc)
+        self.assertGreater(len(old_text), hooks.DAILY_CONTEXT_LIMIT)
+        self.assertLessEqual(len(new_text) + len(old_text), 2 * hooks.DAILY_CONTEXT_LIMIT)
+        self.assertIn("08:00 昨日一", old_text)
+        self.assertIn("17:00 昨日三", old_text)
+
+        # Case 4: Omitted titles + logs[2:5] exceeding OLDER_TITLE_LIMIT (16) emit overflow hint.
+        newest_log.write_text(
+            "".join(f"## {8 + i // 6:02d}:{(i % 6) * 10:02d} 溢出任务 {i:02d}\n\n- {'长' * 200}\n\n" for i in range(25)),
+            encoding="utf-8",
+        )
+        overflow = self.read().split("### 更早任务标题\n", 1)[1].splitlines()
+        self.assertEqual(len(overflow), hooks.OLDER_TITLE_LIMIT + 1)
+        self.assertRegex(overflow[-1], r"^- 另有 \d+ 条更早任务标题未显示，可用 search 检索。$")
+
+    def test_custom_runtime_markdown_drafts_cleaned_safely(self):
+        runtime = self.workspace / ".workbuddy" / ".hook-state"
+        runtime.mkdir(parents=True)
+
+        # run_append deletes custom-named regular .md draft inside .hook-state/ only after success.
+        custom = runtime / "lumavision-review-r6-20261223.md"
+        custom.write_text("# 评审汇总\n```py\n未闭合", encoding="utf-8")
+        failed = subprocess.run(
+            [sys.executable, str(SCRIPT), "append", "--file", str(custom), "--workspace", str(self.workspace)],
+            cwd=self.workspace, capture_output=True, encoding="utf-8",
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertTrue(custom.exists())
+
+        custom.write_text("# 评审汇总\n- 合并 R6 结论。", encoding="utf-8")
+        subprocess.run(
+            [sys.executable, str(SCRIPT), "append", "--file", str(custom), "--workspace", str(self.workspace)],
+            cwd=self.workspace, capture_output=True, encoding="utf-8", check=True,
+        )
+        self.assertFalse(custom.exists())
+        self.assertIn("合并 R6 结论。", self.log.read_text(encoding="utf-8"))
+
+        # run_append refuses to delete non-.md inside .hook-state/ or .md outside .hook-state/.
+        non_md = runtime / "keep-note.txt"
+        non_md.write_text("# 保留非MD\n- 内容保留", encoding="utf-8")
+        outside_md = self.workspace / "outside-draft.md"
+        outside_md.write_text("# 外部草稿\n- 外部文件不被删除", encoding="utf-8")
+        for target in (non_md, outside_md):
+            subprocess.run(
+                [sys.executable, str(SCRIPT), "append", "--file", str(target), "--workspace", str(self.workspace)],
+                cwd=self.workspace, capture_output=True, encoding="utf-8", check=True,
+            )
+            self.assertTrue(target.exists())
+
+        # prune_state cleans stale custom .md under .hook-state/ while keeping fresh drafts,
+        # non-.md files, and any files outside .hook-state/.
+        stale_custom = runtime / "lumavision-review-r6-20261223.md"
+        fresh_custom = runtime / "fresh-custom-draft.md"
+        stale_txt = runtime / "notes.txt"
+        stale_outside = self.workspace / "stale-outside.md"
+        old = time.time() - 2 * 24 * 3600
+        for path in (stale_custom, fresh_custom, stale_txt, stale_outside):
+            path.write_text("draft", encoding="utf-8")
+        for path in (stale_custom, stale_txt, stale_outside):
+            os.utime(path, (old, old))
+
+        # Also test symlinked .md inside .hook-state/ pointing outside when OS permits file symlinks.
+        symlink_target = self.root / "linked-outside.md"
+        symlink_target.write_text("# 链接目标\n- 不可删除", encoding="utf-8")
+        os.utime(symlink_target, (old, old))
+        symlink_draft = runtime / "linked-draft.md"
+        created_symlink = False
+        try:
+            symlink_draft.symlink_to(symlink_target)
+            created_symlink = True
+        except (OSError, NotImplementedError):
+            created_symlink = False
+
+        if created_symlink:
+            subprocess.run(
+                [sys.executable, str(SCRIPT), "append", "--file", str(symlink_draft), "--workspace", str(self.workspace)],
+                cwd=self.workspace, capture_output=True, encoding="utf-8", check=True,
+            )
+            self.assertTrue(symlink_draft.exists())
+            self.assertTrue(symlink_target.exists())
+
+        hooks.ProjectMemory(self.workspace).prune_state()
+        self.assertFalse(stale_custom.exists())
+        self.assertTrue(fresh_custom.exists())
+        self.assertTrue(stale_txt.exists())
+        self.assertTrue(stale_outside.exists())
+        if created_symlink:
+            self.assertTrue(symlink_draft.exists())
+            self.assertTrue(symlink_target.exists())
+
+    def test_actionable_hints_concise_policy_and_matching_release_manifests(self):
+        # Manifests match 0.7.0 and match plugin_version().
+        codex_manifest = json.loads((PACKAGE / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        ag_manifest = json.loads((PACKAGE / ".antigravity-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(codex_manifest["version"], "0.7.0")
+        self.assertEqual(ag_manifest["version"], "0.7.0")
+        self.assertEqual(hooks.plugin_version(), "0.7.0")
+
+        # memory-policy.md stays concise and encodes core 0.7.0 rules.
+        policy = (PACKAGE / "hooks" / "memory-policy.md").read_text(encoding="utf-8").strip()
+        self.assertLessEqual(len(policy), 1200)
+        for phrase in (
+            "todos",
+            "search",
+            "严禁直接编辑日期日志",
+            "已取消：",
+            "已完成：",
+            "MEMORY.md",
+            "3000",
+            "不主动暂存",
+        ):
+            self.assertIn(phrase, policy)
+
+        # read() >30-day archive actionable hint includes count and steps.
+        self.memory.mkdir(parents=True)
+        today = date.today()
+        (self.memory / f"{today - timedelta(days=35)}.md").write_text("## 10:00 旧任务一\n\n- 正文\n", encoding="utf-8")
+        (self.memory / f"{today - timedelta(days=40)}.md").write_text("## 10:00 旧任务二\n\n- 正文\n", encoding="utf-8")
+        loaded = self.read()
+        self.assertIn(
+            "有超过 30 天的工作日志（共 2 篇）：先将仍有效的结论提炼到 MEMORY.md，"
+            "再把按需读取命令中的 read 换成 archive 移入 archive/。",
+            loaded,
+        )
+
+        # status() .gitignore hint and tracked-file notice without modifying .gitignore.
+        self.git("init", "-q")
+        status_out = subprocess.run(
+            [sys.executable, str(SCRIPT), "status", "--workspace", str(self.workspace)],
+            cwd=self.child, capture_output=True, encoding="utf-8", check=True,
+        ).stdout
+        self.assertIn("Project Memory 0.7.0", status_out)
+        self.assertIn("仅在本机保留时请在根 .gitignore 手动加入 `.workbuddy/memory/`", status_out)
+        self.assertFalse((self.workspace / ".gitignore").exists())
+
+        tracked_log = self.memory / f"{today}.md"
+        tracked_log.write_text("## 10:00 被跟踪\n\n- 内容\n", encoding="utf-8")
+        self.git("add", "--", str(tracked_log))
+        tracked_status = subprocess.run(
+            [sys.executable, str(SCRIPT), "status"],
+            cwd=self.workspace, capture_output=True, encoding="utf-8", check=True,
+        ).stdout
+        self.assertIn("已有 1 个记忆文件被 Git 跟踪（需由用户自行处理）", tracked_status)
+
+    def test_memory_line_boundary_truncation_and_overview_overflow_warning(self):
+        self.memory.mkdir(parents=True)
+        summary = self.memory / "MEMORY.md"
+        # Multi-line MEMORY.md crossing 3000 chars mid-line truncates on the preceding newline.
+        lines = [f"- 规则行 {i:03d}：{'甲' * 90}" for i in range(35)]
+        content = "\n".join(lines)
+        self.assertGreater(len(content), hooks.SUMMARY_LIMIT)
+        summary.write_text(content, encoding="utf-8")
+
+        loaded = self.read()
+        memory_block = loaded.split("### MEMORY.md\n", 1)[1]
+        body, notice = memory_block.rsplit("\n", 1)
+        self.assertEqual(notice, hooks.SUMMARY_TRUNCATION)
+        self.assertLessEqual(len(body), hooks.SUMMARY_LIMIT)
+        # Last preserved line must be complete (not sliced mid-line).
+        self.assertIn(body.splitlines()[-1], lines)
+
+        project = hooks.ProjectMemory(self.workspace)
+        overview = project.overview()
+        self.assertIn(f"长期笔记超限（{len(content)}/{hooks.SUMMARY_LIMIT} 字）", overview)
+        status_out = project.status()
+        self.assertIn("超过 3000 字符上限，读取时会截断", status_out)
+
+        # Single-line >3000 falls back to character slice.
+        single = "单" * 3050
+        summary.write_text(single, encoding="utf-8")
+        loaded_single = self.read().split("### MEMORY.md\n", 1)[1]
+        single_body, single_notice = loaded_single.rsplit("\n", 1)
+        self.assertEqual(len(single_body), hooks.SUMMARY_LIMIT)
+        self.assertEqual(single_notice, hooks.SUMMARY_TRUNCATION)
+
+        # Within 3000 chars: no overflow warning.
+        summary.write_text("- 精简约定\n", encoding="utf-8")
+        self.assertNotIn("长期笔记超限", project.overview())
+
+    def test_archive_warns_non_blocking_for_unclosed_todos_in_moved_logs(self):
+        self.memory.mkdir(parents=True)
+        today = date.today()
+        expired = today - timedelta(days=35)
+        recent = today - timedelta(days=3)
+        (self.memory / f"{expired}.md").write_text(
+            "## 10:00 早期规划\n\n"
+            "- 待办：已在后续日志关闭的旧项\n"
+            "- 待办：归档时仍未关闭的遗留项\n",
+            encoding="utf-8",
+        )
+        (self.memory / f"{recent}.md").write_text(
+            "## 14:00 近期推进\n\n"
+            "- 已完成：已在后续日志关闭的旧项\n"
+            "- 待办：近期仍在跟进的事项\n",
+            encoding="utf-8",
+        )
+
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "archive", "--workspace", str(self.workspace)],
+            cwd=self.child, capture_output=True, encoding="utf-8", check=True,
+        )
+        self.assertIn(f"已归档：{expired}.md", proc.stdout)
+        self.assertFalse((self.memory / f"{expired}.md").exists())
+        self.assertTrue((self.memory / "archive" / f"{expired}.md").is_file())
+        self.assertTrue((self.memory / f"{recent}.md").is_file())
+        self.assertIn("警告：以下归档日志包含未完成待办（共 1 项，归档未中止）：", proc.stdout)
+        self.assertRegex(proc.stdout, r"- \[[0-9a-f]{6}\] " + re.escape(f"{expired} 10:00 早期规划：归档时仍未关闭的遗留项"))
+        self.assertNotIn("已在后续日志关闭的旧项", proc.stdout)
+        self.assertNotIn("近期仍在跟进的事项", proc.stdout)
+
+        # Expired log with no open todos archives cleanly without warning.
+        clean_expired = today - timedelta(days=40)
+        (self.memory / f"{clean_expired}.md").write_text("## 09:00 已完结\n\n- 全部完成\n", encoding="utf-8")
+        clean_proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "archive"],
+            cwd=self.workspace, capture_output=True, encoding="utf-8", check=True,
+        )
+        self.assertIn(f"已归档：{clean_expired}.md", clean_proc.stdout)
+        self.assertNotIn("警告：", clean_proc.stdout)
+
+    def test_multi_h2_without_h1_rejected_while_single_h2_and_explicit_title_allowed(self):
+        now = datetime(2026, 12, 25, 16, 0)
+        # Multiple ## outside fences without # or --title raises ValueError and CLI refuses to write.
+        multi_h2 = "## 任务一\n\n- 完成一\n\n## 任务二\n\n- 完成二\n"
+        with self.assertRaisesRegex(ValueError, r"第 5 行出现多个二级标题（##）"):
+            hooks.task_entry(multi_h2, None, now)
+        failed = subprocess.run(
+            [sys.executable, str(SCRIPT), "append", multi_h2],
+            cwd=self.workspace, capture_output=True, encoding="utf-8",
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("多个二级标题（##）", failed.stderr)
+        self.assertFalse(self.log.exists())
+
+        # Single ## with fenced ## and ### subsections remains valid without --title.
+        single_h2 = "## 单任务\n\n### 细节\n- 说明\n```md\n## 代码示例伪标题\n```\n"
+        rendered = hooks.task_entry(single_h2, None, now)
+        self.assertIn("## 16:00 单任务\n\n### 细节", rendered)
+        self.assertIn("## 代码示例伪标题", rendered)
+
+        # Explicit --title allows multiple ## inside body and demotes them to ###.
+        with_title = hooks.task_entry(multi_h2, "主任务标题", now)
+        self.assertEqual(
+            with_title,
+            "## 16:00 主任务标题\n\n- 完成一\n\n### 任务二\n\n- 完成二",
+        )
 
 
 if __name__ == "__main__":
