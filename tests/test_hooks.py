@@ -1143,6 +1143,49 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertNotIn("验证新会话 Hook 加载", after_done.split("### 未完成事项", 1)[1])
         self.assertIn("补充归档冲突测试。", after_done.split("### 未完成事项", 1)[1])
 
+    def test_draft_replacement_while_append_waits_is_preserved(self):
+        project = hooks.ProjectMemory(self.workspace)
+        project.runtime.mkdir(parents=True)
+        draft = project.runtime / "custom.md"
+        original = project.append
+        for mode in ("overwrite", "replace", "identical-replacement"):
+            with self.subTest(mode=mode):
+                draft.write_bytes(b"# A\nold")
+                updated = b"# A\nold" if mode == "identical-replacement" else b"# B\nnew"
+
+                def change_draft(*args):
+                    if mode == "overwrite":
+                        draft.write_bytes(updated)
+                    else:
+                        replacement = draft.with_suffix(".new")
+                        replacement.write_bytes(updated)
+                        replacement.replace(draft)
+                    return original(*args)
+
+                with patch.object(project, "append", side_effect=change_draft):
+                    hooks.run_append(project, hooks.parse_append_args(["--file", str(draft)]))
+                self.assertEqual(draft.read_bytes(), updated)
+        self.assertNotIn(b"new", self.log.read_bytes())
+
+    def test_replacement_at_cleanup_rename_is_kept(self):
+        project = hooks.ProjectMemory(self.workspace)
+        project.runtime.mkdir(parents=True)
+        draft = project.runtime / "draft.md"
+        draft.write_bytes(b"# A\nold")
+        original_rename = Path.rename
+
+        def swap_before_rename(path, target):
+            path.write_bytes(b"# B\nnew")
+            return original_rename(path, target)
+
+        with patch.object(Path, "rename", swap_before_rename), patch("sys.stderr") as warning:
+            hooks.run_append(project, hooks.parse_append_args(["--file", str(draft)]))
+        preserved, = project.runtime.glob("saved-*.md")
+        self.assertEqual(preserved.read_bytes(), b"# B\nnew")
+        self.assertIn(str(preserved), str(warning.write.call_args_list[0].args[0]))
+        self.assertIn(b"old", self.log.read_bytes())
+        self.assertNotIn(b"new", self.log.read_bytes())
+
     def test_append_cleans_relative_runtime_draft_only_after_success(self):
         receipt = "e" * 32
         draft = self.memory.parent / ".hook-state" / f"{receipt}.md"

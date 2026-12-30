@@ -1408,6 +1408,28 @@ def parse_args(action, argv):
     return parser.parse_args(argv)
 
 
+def clean_draft(draft, original, content):
+    from uuid import uuid4
+
+    # Move the name out of circulation before the final check. A concurrent
+    # replacement must never be unlinked as if it were the file we read.
+    claimed = draft.with_name(f"saved-{uuid4().hex}.md")
+    try:
+        if not os.path.samestat(original, draft.lstat()) or draft.read_bytes() != content:
+            print("草稿已变化，保留当前文件。", file=sys.stderr)
+            return
+        draft.rename(claimed)
+    except FileNotFoundError:
+        return
+    try:
+        if os.path.samestat(original, claimed.lstat()) and claimed.read_bytes() == content:
+            claimed.unlink()
+            return
+    finally:
+        if claimed.exists() or claimed.is_symlink():
+            print(f"草稿在清理期间变化，请核对保留的文件：{claimed}", file=sys.stderr)
+
+
 def run_append(project, args):
     markdown = args.markdown
     draft = None
@@ -1423,7 +1445,10 @@ def run_append(project, args):
             draft = candidate.resolve(strict=True)
             if not draft.is_file():
                 raise OSError("not a regular file")
-            markdown = draft.read_text(encoding="utf-8-sig")
+            with draft.open("rb") as source:
+                original = os.fstat(source.fileno())
+                content = source.read()
+            markdown = content.decode("utf-8-sig")
         except (OSError, RuntimeError, ValueError) as error:
             raise SystemExit(f"Cannot read the entry file: {error}") from error
     try:
@@ -1440,7 +1465,10 @@ def run_append(project, args):
             and same_resolved_path(draft)
             and draft.suffix.lower() == ".md"
         ):
-            draft.unlink(missing_ok=True)
+            try:
+                clean_draft(draft, original, content)
+            except OSError as error:
+                print(f"日志已写入，清理草稿失败：{error}", file=sys.stderr)
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error
     print(log.relative_to(project.root).as_posix())
