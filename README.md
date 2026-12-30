@@ -24,14 +24,20 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 桌面端通过 **Customizations → Hooks** 查看。也可以通过 `agy plugin install ./plugins/project-memory` 安装同一个原生插件包，但包根 `plugins/project-memory/hooks.json` 直接调用 `python ./hooks/project_memory.py`，要求全局 `PATH` 中存在可用的 `python` 命令；使用 Conda、虚拟环境或未将 `python` 加入 `PATH` 时，优先使用 `python install.py antigravity`（安装器会把当前 Python 解释器和脚本的绝对路径写入 `~/.gemini/config/hooks.json`）。每个 Antigravity 配置只选一种安装方式。
 
-更新时运行 `git pull`，再重复原安装命令。另一个客户端可以在同一工作区直接读回已有记忆。
+### 从 0.7.0 升级到 0.8.0
+
+在插件仓库运行 `git pull --ff-only`，再执行对应客户端的安装命令。只用 Codex 时运行 `python install.py codex` 即可。现有 Markdown 记忆无需迁移。两个客户端共用记忆目录，插件程序各自更新。
+
+升级前先处理旧会话尚未写入的草稿。更新后新开本地聊天，旧聊天里保存的命令可能仍指向旧版缓存。请勿把旧稿交给新一轮的 `draft` 命令。
+
+在新聊天中，把开局读取命令中的 `read` 换成 `status`，保留脚本路径和 `--workspace` 参数。首行应显示 `Project Memory 0.8.0`。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
 
 ## 工作区行为
 
 | 阶段 | Codex | Antigravity App |
 | --- | --- | --- |
 | 提供项目记忆规则与概况 | `SessionStart` 在开局、恢复及压缩后提供规则、记忆概况和读写命令。 | `SessionStart` 在新聊天开局提供规则、记忆概况和读写命令。 |
-| 记录本轮基准 | `UserPromptSubmit` 记录文件状态，提示草稿格式并提供回执。 | `PreInvocation` 在一次执行的首个模型调用前记录文件状态，提示草稿格式并提供回执。 |
+| 记录本轮基准 | `UserPromptSubmit` 静默记录文件状态和回执。 | `PreInvocation` 在一次执行的首个模型调用前静默记录文件状态和回执。 |
 | 漏记时补写 | `Stop` 检测有文件变化且无本轮日志时，请助手核实并补写一次。 | `Stop` 在正常结束且后台任务已完成时做同样的检查，续跑、中断或报错时放行。 |
 
 开局附带简短的记忆概况（是否已有长期笔记以及是否超出 3000 字符上限、日志篇数与最近日期、未完成事项数量以及最近 3 条任务标题），帮助助手识别与历史相关的请求。只有任务涉及项目修改、续接、未完成事项或历史时，助手才用 `read` 读取记忆正文；通用问答和简单查看指定文件可直接进行。
@@ -42,9 +48,19 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 结果显示任务标题和命中行，省略纯时间标签。仅标题命中时附首条摘要行。长标题和长正文行优先节选命中词附近的内容。每项最多显示 6 行正文，整个结果最多显示 40 项、4500 字符，超限时附截断提示。
 
-两个客户端只在会话开局给出完整读写命令。之后每轮仅提供一句格式提醒和一个 32 位回执，不重复注入可执行路径以控制每轮上下文体积。需要注意双宿主边界：Codex 会在 `startup`、`resume`、`clear`、`compact` 和 `fork` 时重新触发 `SessionStart`，而 Antigravity 的 `SessionStart` 仅在新建聊天时触发；长对话发生上下文压缩后，早期注入的完整命令模板可能被压缩丢失，按设计每轮 Hook 仍保持最小提示，遇到长对话压缩后建议新开聊天以重新注入开局规则与命令。助手把追加命令中两处 `<回执>` 替换成同一回执，将本轮全部任务写入 `--file` 指定的 UTF-8 Markdown 草稿，再执行一次追加命令。草稿使用工作区下 `.workbuddy/.hook-state/<回执>.md` 的绝对路径，目录不存在时先创建。从子目录执行也要保留 `--workspace`。
+### 记录成果与补写
 
-`Stop` 找到本轮回执后会跳过文件扫描。Antigravity 请求补写时保留原回执，续跑期间不再生成第二个回执，最终空闲的 `Stop` 清理状态。若续跑中断，新回合首个调用的 `invocationNum` 为 0 且 `initialNumSteps` 变化时会重新建立基准。
+两个客户端在会话开局提供规则、概况、读取命令和草稿准备命令。每轮开始静默建立基线，Codex 的轮次钩子不再配置额外的状态提示。Antigravity 在工作目录等于挂载根时跳过 Git 根目录探测，仍会启动 Python。若长对话丢失开局命令，可新开聊天恢复。
+
+有值得记录的成果时按以下步骤写入。
+
+1. 运行开局给出的 `draft --session <会话哈希> --workspace <工作区>` 命令。脚本只查该会话的状态，返回完整的 `append` 命令，自动填好当轮回执和 `.workbuddy/.hook-state/<回执>.md` 的绝对路径。状态无效时拒绝准备，不按时间猜测会话。
+2. 核对该路径是否已有草稿，将本轮任务合并为 UTF-8 Markdown，执行返回的命令。校验失败时修改草稿、重试原命令。跨轮重试也用原命令，避免把旧稿绑定到新回执。
+3. `Stop` 找到回执后跳过扫描。工作区有变化且仍未记录时，最多提醒一次。确需补写时，在开局 `draft` 命令末尾加空格和提示中的回执，按返回命令写入。显式回执优先，允许 Codex 清理状态后重试。其他会话改动和临时产物无需记录。
+
+开局缺少会话 ID 时可以直接运行不带会话参数的 `draft`，脚本为本次手工写入生成独立回执。此时无法保证自动去重提醒，整轮缺少 ID 时也不会触发补写。已记录的内容无需重复。
+
+### 异常恢复与扫描范围
 
 Antigravity 在同一轮后续调用中复用基线，并保留同会话的 `.backup` 副本。主状态丢失或损坏时，后续调用或 `Stop` 可以恢复原基线、回执和续跑标记。两份状态均丢失时只能重建基线，无法判断之前的变更。正常结束后清理两份状态。续跑中断后，当 `invocationNum` 为 0 且 `initialNumSteps` 变化时重新建立基准。
 
@@ -86,6 +102,8 @@ Git 扫描和目录遍历都跳过 `__pycache__`、`.pytest_cache`、`.mypy_cach
 
 ## 手动命令
 
+需要查看草稿格式、批量任务示例和待办销项规则时，运行 `append --help`。仅运行 `draft` 会返回追加命令，不会写入日志。
+
 ```sh
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" status
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" read
@@ -95,6 +113,8 @@ python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" 
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" search 导出 空表 --since 2026-12-01
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" archive
 ```
+
+手工追加内联正文或 `--stdin` 时，单独使用 `--session` 会绑定执行时的当前轮次，仅限当轮立即写入。延迟执行或跨轮重试请用 `draft` 返回的固定命令。既无回执也无会话参数的手工追加不会抵消任何会话的提醒。
 
 手动读写时，从对应工作区运行脚本，并按实际位置调整脚本路径。`todos` 列出近 30 天内全部未完成事项及其 `[<ID>]`、日期和内容；`append` 还支持 `--stdin` 从标准输入读取 UTF-8 正文，`--title` 可以指定任务标题（优先于正文开头的标题）。`status` 用于检查版本、工作区路径、启用状态、笔记长度与超限提示、最近回执、未完成事项以及 Git 忽略与 worktree 状态。
 

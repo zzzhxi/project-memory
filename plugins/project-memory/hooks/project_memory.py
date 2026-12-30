@@ -232,17 +232,11 @@ def memory_command(action, *arguments, workspace=None):
     return shlex.join(args)
 
 
-def append_receipt_prompt(receipt):
-    return (
-        f"本轮有实质性成果时，交付前按开局命令追加带标题的 Markdown 草稿，多项内容分点，回执 {receipt}。"
-    )
-
-
 def supplement_prompt(receipt):
     return (
         "工作区有变化且缺少回执，请遵守用户的记忆指示，仅对本轮未记录的实质性成果"
-        "按开局命令补写带标题的 Markdown 草稿，多项内容分点，"
-        f"回执 {receipt}，其他会话的改动或临时产物无需补记。"
+        "补写带标题的 Markdown 草稿，多项内容分点，"
+        f"在开局 draft 命令末尾加空格及回执 {receipt}，按返回命令写入，其他会话的改动或临时产物无需补记。"
     )
 
 
@@ -510,17 +504,18 @@ class ProjectMemory:
             if log_date <= today and path.is_file() and same_resolved_path(path):
                 yield log_date, path
 
-    def session_policy(self):
+    def session_policy(self, session=None):
         policy = SCRIPT.with_name("memory-policy.md").read_text(encoding="utf-8")
-        draft = self.runtime / "<回执>.md"
-        append = memory_command("append", "--file", str(draft), "<回执>", workspace=self.root)
+        key = sha256(session.encode()).hexdigest() if session else None
+        binding = ("--session", key) if key else ()
+        prepare = memory_command("draft", *binding, workspace=self.root)
+        hint = "" if key else "\n缺少会话标识，直接用 draft 记录，不等 Stop。若收到提醒，已记录的内容无需重复。"
         return (
             f"项目记忆目录：{self.memory}。\n\n"
             f"{policy.strip()}\n\n"
             f"{self.overview()}\n\n"
             f"按需读取命令：{memory_command('read', workspace=self.root)}\n"
-            f"日期日志追加命令：{append}\n"
-            "把命令中两处 <回执> 都替换为当轮提示的同一个 32 位回执。"
+            f"草稿准备命令：{prepare}{hint}"
         )
 
     def summary_file(self):
@@ -993,7 +988,7 @@ class ProjectMemory:
             None,
         )
         lines.append(
-            f"最近带回执的记录：{receipt_log}（Hook 已向模型发放回执）" if receipt_log
+            f"最近带回执的记录：{receipt_log}" if receipt_log
             else "最近带回执的记录：未发现（近 5 篇日志均无，可检查 Hook 是否已信任或启用）"
         )
         lines.append(f"未完成事项：{len(self.open_items(logs, today))} 项")
@@ -1274,14 +1269,14 @@ def codex_hook(event):
     if not project.available() or project.uses_legacy_hooks():
         return {}
     if name == "SessionStart":
-        return context(name, project.session_policy())
+        return context(name, project.session_policy(session_id if valid_text(session_id) else None))
     state = project.state_path(session_id)
     if state is None:
         return {}
     receipt = sha256(f"{session_id}\0{turn_id}".encode()).hexdigest()[:32]
     if name == "UserPromptSubmit":
         project.start_turn(state, receipt)
-        return context(name, append_receipt_prompt(receipt))
+        return {}
     baseline = project.read_state(state)
     if baseline is None or baseline["receipt"] != receipt:
         return {}
@@ -1329,7 +1324,8 @@ def antigravity_hook(event):
     if not project.available():
         return {}
     if name == "SessionStart":
-        return context(name, project.session_policy(), antigravity=True)
+        session = f"antigravity:{conversation}" if valid_text(conversation) else None
+        return context(name, project.session_policy(session), antigravity=True)
     state = project.state_path(f"antigravity:{conversation}")
     if state is None:
         return {}
@@ -1346,7 +1342,7 @@ def antigravity_hook(event):
         from uuid import uuid4
         receipt = uuid4().hex
         project.start_turn(state, receipt, step, recoverable=True)
-        return context(name, append_receipt_prompt(receipt), antigravity=True)
+        return {}
     if baseline is None:
         return {}
     may_continue = not event.get("continuationActive") and event.get("terminationReason") == "NO_TOOL_CALL"
@@ -1401,7 +1397,25 @@ def parse_append_args(argv):
 
     parser = argparse.ArgumentParser(
         prog="project_memory.py append",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""- 草稿以 `# 任务标题` 开头，每项独立任务另起一级标题并写明结果（时间由插件补充）；多项内容分点，按需用 `###` 小节或缩进列表，简单任务可一句正文。正文每行有效长度上限 300 字符，围栏代码块必须闭合。
+
+  ```markdown
+  # 修复空表导出超时
+  - 在 `src/export.py` 处理空结果并保留列名；验证空表与普通报表正常。
+  # 更新部署文档
+  - 补充回滚命令和检查步骤。
+  ```
+
+- 仅对跨会话未完成事项单起一行写 `- 待办：说明`（禁止记录“等待用户确认/审批/提供……”等单轮交互等待）。销项或取消写 `- 已完成：<ID>` / `- 已取消：<ID>`，复制 `read` 或 `todos` 显示的完整 ID（通常 6 位，冲突时自动延长），可附简注，也可用精确原文。
+- 用户要求记住/更正稳定约定，或主要子系统架构、部署边界、外部契约与持久文档入口确立或变更时，创建或原地更新 `.workbuddy/memory/MEMORY.md` 并在当日日志简记；控制在 3000 字符内，不摘抄 `AGENTS.md`/`README.md` 等既有文档，只维护相对路径与查阅用途。
+- 项目记忆仅留本地，不主动暂存、提交、推送或擅改 `.gitignore`；遵守用户的记忆意愿，不记录凭据、个人信息和原始对话。""",
         description="Start each task with # Title and a nonempty body, or use --title for one task.",
+    )
+    parser.add_argument(
+        "--session",
+        help="内联正文和 --stdin 仅限当轮立即写入，按执行时的会话状态取回执。跨轮重试请使用 draft 返回的固定命令。"
+             "与 --file 同用时，文件名须与回执一致。",
     )
     parser.add_argument("markdown", nargs="?")
     parser.add_argument("receipt", nargs="?")
@@ -1411,7 +1425,7 @@ def parse_append_args(argv):
     parser.add_argument("--stdin", action="store_true", help="Read the Markdown entry from standard input.")
 
     known_options, positionals = split_known_options(
-        parser, argv, valued=("--title", "--workspace", "--file"), flags=("--stdin",),
+        parser, argv, valued=("--title", "--workspace", "--file", "--session"), flags=("--stdin",),
     )
     # Insert '--' before positionals so Markdown starting with '- ' is not rejected by argparse.
     args = parser.parse_args([*known_options, "--", *positionals])
@@ -1433,6 +1447,7 @@ def parse_append_args(argv):
 USAGE = (
     "Usage: project_memory.py read [--workspace path]\n"
     "       project_memory.py todos [--workspace path]\n"
+    "       project_memory.py draft [--session hash] [receipt] [--workspace path]\n"
     '       project_memory.py append "Markdown" [receipt] [--title task] [--workspace path]\n'
     "       project_memory.py append --file entry.md [receipt] [--title task] [--workspace path]\n"
     "       project_memory.py append --stdin [receipt] [--title task] [--workspace path]\n"
@@ -1447,10 +1462,13 @@ def parse_args(action, argv):
 
     if action == "append":
         return parse_append_args(argv)
-    if action not in ("read", "todos", "search", "archive", "status"):
+    if action not in ("read", "draft", "todos", "search", "archive", "status"):
         raise SystemExit(USAGE)
     parser = argparse.ArgumentParser(prog=f"project_memory.py {action}")
     parser.add_argument("--workspace", type=Path)
+    if action == "draft":
+        parser.add_argument("--session", help="Session hash from SessionStart.")
+        parser.add_argument("receipt", nargs="?", help="Explicit Stop receipt.")
     if action == "search":
         parser.add_argument("--since", type=date.fromisoformat, help="Only include logs on or after this day.")
         parser.add_argument("terms", nargs="+")
@@ -1459,6 +1477,34 @@ def parse_args(action, argv):
     if action == "archive":
         parser.add_argument("--before", type=date.fromisoformat, help="Archive logs dated before this day.")
     return parser.parse_args(argv)
+
+
+def turn_receipt(project, session, receipt):
+    if session is not None and not re.fullmatch(r"[0-9a-f]{64}", session):
+        raise SystemExit("Invalid session key.")
+    if receipt is not None:
+        if not RECEIPT_PATTERN.fullmatch(receipt):
+            raise SystemExit("Invalid turn receipt.")
+        return receipt
+    if session is None:
+        return None
+    state = project.runtime / f"{session}.json"
+    baseline = project.read_state(state) if same_resolved_path(state) else None
+    if not baseline:
+        raise SystemExit("No valid turn for this session. Check the SessionStart command or use the Stop receipt.")
+    return baseline["receipt"]
+
+
+def prepare_draft(project, args):
+    from uuid import uuid4
+
+    # Resolve once, before writing any text. Retries never look up a newer turn.
+    receipt = turn_receipt(project, args.session, args.receipt) or uuid4().hex
+    draft = project.runtime / f"{receipt}.md"
+    if not same_resolved_path(draft):
+        raise SystemExit("Unsafe draft path.")
+    project.ensure_runtime()
+    print(memory_command("append", "--file", str(draft), receipt, workspace=project.root))
 
 
 def clean_draft(draft, original, content):
@@ -1484,6 +1530,7 @@ def clean_draft(draft, original, content):
 
 
 def run_append(project, args):
+    args.receipt = turn_receipt(project, args.session, args.receipt)
     markdown = args.markdown
     draft = None
     if args.stdin:
@@ -1498,6 +1545,14 @@ def run_append(project, args):
             draft = candidate.resolve(strict=True)
             if not draft.is_file():
                 raise OSError("not a regular file")
+            if args.session is not None and draft != project.runtime / f"{args.receipt}.md":
+                raise ValueError("Session drafts must be prepared with the draft command.")
+            if (
+                draft.parent == project.runtime
+                and RECEIPT_PATTERN.fullmatch(draft.stem)
+                and args.receipt and draft.stem != args.receipt
+            ):
+                raise ValueError("Draft name does not match the turn receipt.")
             with draft.open("rb") as source:
                 original = os.fstat(source.fileno())
                 content = source.read()
@@ -1557,6 +1612,7 @@ def main():
         return
 
     action = sys.argv[1]
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args(action, sys.argv[2:])
     try:
@@ -1566,14 +1622,18 @@ def main():
         raise SystemExit(str(error)) from error
     if not cwd.is_relative_to(workspace):
         raise SystemExit("Run the memory command from the selected workspace.")
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     project = ProjectMemory(workspace)
     if action == "status":
         print(project.status())
         return
     if not project.available():
         raise SystemExit("Project memory is unavailable for this workspace.")
-    if action == "read":
+    if action == "draft":
+        try:
+            prepare_draft(project, args)
+        except OSError as error:
+            raise SystemExit(f"Cannot prepare draft: {error}") from error
+    elif action == "read":
         print(project.read_memory())
     elif action == "todos":
         print(project.todos())

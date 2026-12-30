@@ -150,7 +150,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1)
         ag_state, = (p for p in runtime.glob("*.json") if p != state)
         ag_state.write_bytes(b'{"receipt":')
-        self.assertIn("injectSteps", self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=2))
+        self.assertEqual(self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=2), {})
         self.assertEqual(json.loads(ag_state.read_bytes())["step"], 2)
 
     def test_parallel_append_deduplicates_one_receipt_without_losing_other_notes(self):
@@ -316,22 +316,32 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertEqual(self.antigravity("SessionStart", cwd="", workspacePaths=[]), {})
         self.assertEqual(self.antigravity("SessionStart", cwd=str(self.root)), {})
 
+    def run_session_command(self, command_line):
+        if os.name == "nt":
+            encoded = base64.b64encode(command_line.encode("utf-16le")).decode()
+            args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+        else:
+            args = ["sh", "-c", command_line]
+        return subprocess.run(args, cwd=self.child, check=True, capture_output=True)
+
+    def prepare_command(self, policy, receipt=None):
+        line = next(line for line in policy.splitlines() if line.startswith("草稿准备命令："))
+        command = line.split("：", 1)[1]
+        if receipt:
+            command += " " + receipt
+        return self.run_session_command(command).stdout.decode("utf-8").strip()
+
     def test_codex_session_commands_pin_non_git_root_from_child(self):
         policy = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
-        start = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
-        receipt = RECEIPT.search(start).group()
-        read, append = (line.split("：", 1)[1] for line in policy.splitlines() if "--workspace" in line)
+        self.assertEqual(self.codex("UserPromptSubmit"), {})
+        receipt = self.turn_receipt("session")
+        read = next(line.split("：", 1)[1] for line in policy.splitlines() if line.startswith("按需读取命令："))
+        append = self.prepare_command(policy)
         draft = self.memory.parent / ".hook-state" / f"{receipt}.md"
         draft.write_text("# Test\nsaved", encoding="utf-8")
-        append = append.replace("<回执>", receipt)
         self.assertIn(str(draft), append)
-        for command_line in (append, read):
-            if os.name == "nt":
-                encoded = base64.b64encode(command_line.encode("utf-16le")).decode()
-                args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
-            else:
-                args = ["sh", "-c", command_line]
-            result = subprocess.run(args, cwd=self.child, check=True, capture_output=True)
+        self.run_session_command(append)
+        result = self.run_session_command(read)
         self.assertIn(b"saved", result.stdout)
         self.assertFalse(draft.exists())
         self.assertIn(receipt, self.log.read_text(encoding="utf-8"))
@@ -434,39 +444,144 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertFalse(current.get("pending"))
         self.assertEqual(current["step"], 6)
 
-    def test_turn_prompt_keeps_only_receipt_and_reuses_session_command(self):
+    def turn_receipt(self, session):
+        project = hooks.ProjectMemory(self.workspace)
+        return project.read_state(project.state_path(session))["receipt"]
+
+    def test_session_append_isolated_and_explicit_stop_retry(self):
+        project = hooks.ProjectMemory(self.workspace)
+        self.codex("UserPromptSubmit")
+        self.codex("UserPromptSubmit", session_id="second")
+        (self.workspace / "result.txt").touch()
+
+        def append(session, *extra):
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "append", "# Task\ndone",
+                 "--session", project.state_path(session).stem, *extra],
+                cwd=self.workspace, capture_output=True,
+            )
+
+        self.assertNotEqual(append("missing").returncode, 0)
+        self.assertFalse(self.log.exists())
+        first = self.turn_receipt("session")
+        second = self.turn_receipt("second")
+        self.assertEqual(append("session").returncode, 0)
+        self.assertEqual(self.codex("Stop"), {})
+        stop = self.codex("Stop", session_id="second")
+        self.assertEqual(RECEIPT.findall(stop["reason"]), [second])
+        self.assertNotEqual(append("second").returncode, 0)
+        for _ in range(2):
+            self.assertEqual(append("second", second).returncode, 0)
+        saved = self.log.read_text(encoding="utf-8")
+        self.assertEqual(saved.count(first), 1)
+        self.assertEqual(saved.count(second), 1)
+
+    def test_mounted_root_skips_git_discovery_and_recovers_missing_state(self):
+        event = dict(hookEventName="PreInvocation", cwd=str(self.workspace),
+                     workspacePaths=[str(self.workspace)], conversationId="root",
+                     invocationNum=2, initialNumSteps=3)
+        with patch.object(hooks, "workspace_root", side_effect=AssertionError("unexpected git discovery")):
+            self.assertEqual(hooks.antigravity_hook(event), {})
+            receipt = self.turn_receipt("antigravity:root")
+            with patch.object(hooks.ProjectMemory, "fingerprint", side_effect=AssertionError("rescanned")):
+                self.assertEqual(hooks.antigravity_hook(event), {})
+            self.assertEqual(self.turn_receipt("antigravity:root"), receipt)
+
+    def test_old_draft_cannot_consume_next_receipt_or_remove_new_draft(self):
+        policy = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
+        self.codex("UserPromptSubmit")
+        first = self.turn_receipt("session")
+        first_command = self.prepare_command(policy)
+        runtime = self.memory.parent / ".hook-state"
+        old = runtime / f"{first}.md"
+        old.write_text("# A\nfirst", encoding="utf-8")
+        self.codex("UserPromptSubmit", turn_id="B")
+        second = self.turn_receipt("session")
+        second_command = self.prepare_command(policy)
+        new = runtime / f"{second}.md"
+        new.write_bytes(b"# B\nsecond")
+        (self.workspace / "new.txt").touch()
+        self.run_session_command(first_command)
+        self.assertFalse(old.exists())
+        self.assertEqual(new.read_bytes(), b"# B\nsecond")
+        saved = self.log.read_text(encoding="utf-8")
+        self.assertIn(first, saved)
+        self.assertNotIn(second, saved)
+        stop = self.codex("Stop", turn_id="B")
+        self.assertEqual(RECEIPT.findall(stop["reason"]), [second])
+        self.assertEqual(self.prepare_command(policy, second), second_command)
+        self.run_session_command(second_command)
+        self.assertEqual(self.log.read_text(encoding="utf-8").count(second), 1)
+
+    def test_partial_state_rejects_append_null_baseline_still_valid(self):
+        project = hooks.ProjectMemory(self.workspace)
+        state = project.state_path("session")
+        project.runtime.mkdir(parents=True)
+        receipt = "c" * 32
+        draft = project.runtime / f"{receipt}.md"
+        draft.write_bytes(b"# Test\nbody")
+        args = ["--file", str(draft), "--session", state.stem]
+        state.write_text(json.dumps({"receipt": receipt}), encoding="utf-8")
+        self.assertIsNone(project.read_state(state))
+        with self.assertRaisesRegex(SystemExit, "No valid turn"):
+            hooks.run_append(project, hooks.parse_append_args(args))
+        self.assertTrue(draft.exists())
+        self.assertFalse(self.log.exists())
+        state.write_text(json.dumps({"receipt": receipt, "before": None}), encoding="utf-8")
+        legacy = state.with_suffix(".md")
+        for path in (legacy, project.runtime / ("b" * 32 + ".md")):
+            path.write_bytes(b"# Other\nunbound")
+            with self.assertRaisesRegex(SystemExit, "prepared"):
+                hooks.run_append(project, hooks.parse_append_args(["--file", str(path), "--session", state.stem]))
+            self.assertTrue(path.exists())
+        hooks.run_append(project, hooks.parse_append_args(args))
+        self.assertIn(receipt, self.log.read_text(encoding="utf-8"))
+        self.assertFalse(draft.exists())
+
+    def test_no_session_id_manual_record_works_without_stop(self):
+        policy = self.codex("SessionStart", session_id=None)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("不等 Stop", policy)
+        command = self.prepare_command(policy)
+        receipt = RECEIPT.search(command).group()
+        draft = self.memory.parent / ".hook-state" / f"{receipt}.md"
+        draft.write_bytes(b"# Manual\nsaved")
+        self.run_session_command(command)
+        self.assertIn(receipt, self.log.read_text(encoding="utf-8"))
+
+    def test_help_uses_utf8_before_argparse_exits(self):
+        for encoding in ("cp1252", "cp936"):
+            with self.subTest(encoding=encoding):
+                result = subprocess.check_output(
+                    [sys.executable, str(SCRIPT), "append", "--help"],
+                    env=dict(os.environ, PYTHONIOENCODING=encoding, PYTHONUTF8="0"),
+                )
+                self.assertIn("围栏代码块必须闭合", result.decode("utf-8"))
+
+    def test_turn_hooks_are_silent_and_use_session_commands(self):
         codex_start = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
         antigravity_start = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
         for policy in (codex_start, antigravity_start):
-            self.assertIn("日期日志追加命令", policy)
-            command = next(line for line in policy.splitlines() if "日期日志追加命令" in line)
-            self.assertIn("--file", command)
-            self.assertEqual(command.count("<回执>"), 2)
-            self.assertIn(str(self.memory.parent / ".hook-state" / "<回执>.md"), command)
-
-        codex_prompt = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
-        antigravity_prompt = self.antigravity(
-            "PreInvocation", invocationNum=0, initialNumSteps=1,
-        )["injectSteps"][0]["systemMessage"]["systemMessage"]
-        for prompt in (codex_prompt, antigravity_prompt):
-            self.assertLess(len(prompt), 100)
-            for word in ("标题", "草稿", "分点"):
-                self.assertIn(word, prompt)
-            self.assertEqual(len(RECEIPT.findall(prompt)), 1)
-            self.assertNotIn("python", prompt)
-            self.assertNotIn("project_memory.py", prompt)
+            self.assertIn("草稿准备命令", policy)
+            command = next(line for line in policy.splitlines() if "草稿准备命令" in line)
+            self.assertIn("draft", command)
+            self.assertIn("--session", command)
+            self.assertNotIn("<回执>", command)
+        self.assertEqual(self.codex("UserPromptSubmit"), {})
+        self.assertEqual(self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1), {})
+        self.assertNotEqual(self.turn_receipt("session"), self.turn_receipt("antigravity:conversation"))
 
     def test_antigravity_stop_continues_once_and_preserves_existing_entries(self):
         self.append("已有记录", title="上轮工作")
         start = self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=4)
-        message = start["injectSteps"][0]["systemMessage"]["systemMessage"]
-        receipt = RECEIPT.findall(message)[-1]
+        self.assertEqual(start, {})
+        receipt = self.turn_receipt("antigravity:conversation")
+
         (self.workspace / "result.txt").write_text("new work", encoding="utf-8")
         self.assertEqual(self.antigravity("PreInvocation", invocationNum=1, initialNumSteps=6), {})
         self.assertEqual(self.antigravity("Stop", fullyIdle=False, terminationReason="NO_TOOL_CALL"), {})
         stop = self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL")
         self.assertEqual(stop["decision"], "continue")
-        self.assertIn(receipt, stop["reason"])
+        self.assertEqual(RECEIPT.findall(stop["reason"]), [receipt])
         for word in ("标题", "草稿", "分点"):
             self.assertIn(word, stop["reason"])
         state, = (self.memory.parent / ".hook-state").glob("*.json")
@@ -494,7 +609,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertEqual(self.antigravity("Stop", fullyIdle=False), {})
         self.assertTrue(state.exists())
         next_turn = self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=5)
-        self.assertIn("injectSteps", next_turn)
+        self.assertEqual(next_turn, {})
         current = json.loads(state.read_bytes())
         self.assertEqual(current["step"], 5)
         self.assertNotIn(current["receipt"], first["reason"])
@@ -535,7 +650,8 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
         start = self.antigravity("PreInvocation", invocationNum=9, initialNumSteps=4)
-        receipt = RECEIPT.findall(start["injectSteps"][0]["systemMessage"]["systemMessage"])[-1]
+        self.assertEqual(start, {})
+        receipt = self.turn_receipt("antigravity:conversation")
         (self.workspace / "result.txt").write_text("changed", encoding="utf-8")
         self.append("已经完成", receipt, title="更新结果")
         self.assertEqual(self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL"), {})
@@ -547,11 +663,12 @@ class ProjectMemoryHooks(unittest.TestCase):
 
     def test_codex_stop_still_blocks_once_and_reads_legacy_receipts(self):
         start = self.codex("UserPromptSubmit")
-        receipt = RECEIPT.findall(start["hookSpecificOutput"]["additionalContext"])[-1]
+        self.assertEqual(start, {})
+        receipt = self.turn_receipt("session")
         (self.workspace / "result.txt").write_text("changed", encoding="utf-8")
         stop = self.codex("Stop")
         self.assertEqual(stop["decision"], "block")
-        self.assertIn(receipt, stop["reason"])
+        self.assertEqual(RECEIPT.findall(stop["reason"]), [receipt])
         for word in ("标题", "草稿", "分点"):
             self.assertIn(word, stop["reason"])
         self.assertEqual(self.codex("Stop", stop_hook_active=True), {})
@@ -754,7 +871,7 @@ class ProjectMemoryHooks(unittest.TestCase):
                 start = self.codex("SessionStart")
                 self.assertIn("additionalContext", start["hookSpecificOutput"])
                 prompt = self.codex("UserPromptSubmit")
-                self.assertIn("additionalContext", prompt["hookSpecificOutput"])
+                self.assertEqual(prompt, {})
                 self.assertEqual(self.codex("Stop"), {})
 
         valid_legacy = {
@@ -870,7 +987,7 @@ class ProjectMemoryHooks(unittest.TestCase):
                 "invocationNum": 0,
                 "initialNumSteps": 3,
             })
-            self.assertIn("injectSteps", start_output)
+            self.assertEqual(start_output, {})
             self.assertEqual(
                 hooks.antigravity_hook({
                     "hookEventName": "PreInvocation",
@@ -1079,8 +1196,9 @@ class ProjectMemoryHooks(unittest.TestCase):
         )
 
     def test_append_batch_validation_keeps_draft_for_retry_and_skips_partial_write(self):
-        prompt = self.codex("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
-        receipt = RECEIPT.search(prompt).group()
+        self.assertEqual(self.codex("UserPromptSubmit"), {})
+        receipt = self.turn_receipt("session")
+
         draft = self.memory.parent / ".hook-state" / f"{receipt}.md"
         self.append("# 旧记录\n原文")
         before = self.log.read_bytes()
@@ -1287,27 +1405,23 @@ class ProjectMemoryHooks(unittest.TestCase):
         policy = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
         prompt = self.antigravity(
             "PreInvocation", invocationNum=0, initialNumSteps=1,
-        )["injectSteps"][0]["systemMessage"]["systemMessage"]
-        receipt = RECEIPT.search(prompt).group()
+        )
+        self.assertEqual(prompt, {})
+        receipt = self.turn_receipt("antigravity:conversation")
         runtime = self.workspace / ".workbuddy" / ".hook-state"
+        command_line = self.prepare_command(policy)
         draft = runtime / f"{receipt}.md"
+
         tricky = '## 修复导出转义\n\n- 参数 `"a b"` 与 `src/a.py`、`n、$HOME 原样保留。\n'
         draft.write_text(tricky, encoding="utf-8")
         (self.workspace / "changed.txt").write_text("work", encoding="utf-8")
 
-        _, append_line = (line.split("：", 1)[1] for line in policy.splitlines() if "--workspace" in line)
-        command_line = append_line.replace("<回执>", receipt)
         self.assertIn(str(draft), command_line)
-        if os.name == "nt":
-            encoded = base64.b64encode(command_line.encode("utf-16le")).decode()
-            args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
-        else:
-            args = ["sh", "-c", command_line]
-        subprocess.run(args, cwd=self.child, check=True, capture_output=True)
-
+        self.run_session_command(command_line)
         self.assertFalse(draft.exists())
         self.assertEqual(self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL"), {})
         saved = self.log.read_text(encoding="utf-8")
+        self.assertIn(receipt, saved)
         self.assertIn('参数 `"a b"` 与 `src/a.py`、`n、$HOME 原样保留。', saved)
 
         external = self.root / "external-note.md"
@@ -1951,27 +2065,29 @@ class ProjectMemoryHooks(unittest.TestCase):
             self.assertTrue(symlink_target.exists())
 
     def test_actionable_hints_concise_policy_and_matching_release_manifests(self):
-        # Manifests match 0.7.0 and match plugin_version().
+        # Manifests match 0.8.0 and match plugin_version().
         codex_manifest = json.loads((PACKAGE / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
         ag_manifest = json.loads((PACKAGE / ".antigravity-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(codex_manifest["version"], "0.7.0")
-        self.assertEqual(ag_manifest["version"], "0.7.0")
-        self.assertEqual(hooks.plugin_version(), "0.7.0")
+        self.assertEqual(codex_manifest["version"], "0.8.0")
+        self.assertEqual(ag_manifest["version"], "0.8.0")
+        self.assertEqual(hooks.plugin_version(), "0.8.0")
 
-        # memory-policy.md stays concise and encodes core 0.7.0 rules.
+        # memory-policy.md stays concise and encodes core 0.8.0 rules.
         policy = (PACKAGE / "hooks" / "memory-policy.md").read_text(encoding="utf-8").strip()
-        self.assertLessEqual(len(policy), 1200)
+        self.assertLessEqual(len(policy), 300)
         for phrase in (
             "todos",
             "search",
             "严禁直接编辑日期日志",
-            "已取消：",
-            "已完成：",
+            "append --help",
             "MEMORY.md",
-            "3000",
             "不主动暂存",
         ):
             self.assertIn(phrase, policy)
+
+        help_text = subprocess.check_output([sys.executable, str(SCRIPT), "append", "--help"], encoding="utf-8")
+        for phrase in ("已取消：", "已完成：", "3000", "300 字符", "围栏"):
+            self.assertIn(phrase, help_text)
 
         # read() >30-day archive actionable hint includes count and steps.
         self.memory.mkdir(parents=True)
@@ -1991,7 +2107,7 @@ class ProjectMemoryHooks(unittest.TestCase):
             [sys.executable, str(SCRIPT), "status", "--workspace", str(self.workspace)],
             cwd=self.child, capture_output=True, encoding="utf-8", check=True,
         ).stdout
-        self.assertIn("Project Memory 0.7.0", status_out)
+        self.assertIn("Project Memory 0.8.0", status_out)
         self.assertIn("仅在本机保留时请在根 .gitignore 手动加入 `.workbuddy/memory/`", status_out)
         self.assertFalse((self.workspace / ".gitignore").exists())
 
