@@ -1,10 +1,7 @@
-import argparse
 import json
 import os
 import re
-import shlex
 import stat
-import subprocess
 import sys
 import time
 from collections import defaultdict, deque
@@ -13,10 +10,9 @@ from datetime import date, datetime, timedelta
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-from uuid import uuid4
 
 
+CACHE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 SCRIPT = Path(__file__).resolve()
 SUMMARY_LIMIT = 3000
 SUMMARY_TRUNCATION = "[长期笔记超过 3000 字符，后续内容未显示，请精简或直接打开文件]"
@@ -159,6 +155,8 @@ def plugin_version():
 
 
 def git_output(cwd, *args):
+    import subprocess
+
     try:
         return subprocess.run(
             ["git", *args], cwd=cwd, capture_output=True, timeout=4, check=True,
@@ -171,6 +169,8 @@ def git_output(cwd, *args):
 
 
 def atomic_write(path, content):
+    from tempfile import NamedTemporaryFile
+
     file = NamedTemporaryFile(dir=path.parent, delete=False)
     temporary = Path(file.name)
     try:
@@ -228,6 +228,7 @@ def memory_command(action, *arguments, workspace=None):
         args.extend(("--workspace", str(workspace)))
     if os.name == "nt":
         return "& " + " ".join("'" + arg.replace("'", "''") + "'" for arg in args)
+    import shlex
     return shlex.join(args)
 
 
@@ -926,6 +927,7 @@ class ProjectMemory:
     def git_status(self):
         relative = self.memory.relative_to(self.root).as_posix()
         try:
+            import subprocess
             check = subprocess.run(
                 ["git", "check-ignore", "-q", "--", f"{relative}/MEMORY.md"], cwd=self.root,
                 capture_output=True, timeout=4, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
@@ -1000,7 +1002,7 @@ class ProjectMemory:
 
     def scanned_paths(self, deadline=None, entry_limit=None):
         limit = WALK_ENTRY_LIMIT if entry_limit is None else entry_limit
-        ignored = {".git", ".venv", "__pycache__", "node_modules"}
+        ignored = {".git", ".venv", "node_modules"} | CACHE_DIRS
         pending = [self.root]
         seen = 0
         while pending:
@@ -1056,6 +1058,8 @@ class ProjectMemory:
         directories = {self.root: True}
         try:
             for relative, path, info in candidates:
+                if mode == "git" and any(part in CACHE_DIRS for part in relative.split("/")[:-1]):
+                    continue
                 if path.is_relative_to(self.memory) or path.is_relative_to(self.runtime):
                     continue
                 if info is None:
@@ -1295,6 +1299,8 @@ def antigravity_workspace(event):
     if not containing:
         return None
     mount = max(containing, key=lambda path: len(path.parts))
+    if cwd == mount:
+        return mount
     root = workspace_root(cwd, fallback=mount)
     if root.is_relative_to(mount):
         return root
@@ -1337,6 +1343,7 @@ def antigravity_hook(event):
             event.get("invocationNum") != 0 or baseline.get("step") == step
         ):
             return {}
+        from uuid import uuid4
         receipt = uuid4().hex
         project.start_turn(state, receipt, step, recoverable=True)
         return context(name, append_receipt_prompt(receipt), antigravity=True)
@@ -1390,6 +1397,8 @@ def split_known_options(parser, argv, valued, flags=()):
 
 
 def parse_append_args(argv):
+    import argparse
+
     parser = argparse.ArgumentParser(
         prog="project_memory.py append",
         description="Start each task with # Title and a nonempty body, or use --title for one task.",
@@ -1434,6 +1443,8 @@ USAGE = (
 
 
 def parse_args(action, argv):
+    import argparse
+
     if action == "append":
         return parse_append_args(argv)
     if action not in ("read", "todos", "search", "archive", "status"):

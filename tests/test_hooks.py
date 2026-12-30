@@ -367,6 +367,32 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn("暂无长期笔记或日期日志", self.read())
         self.assertFalse(self.memory.exists())
 
+    def test_cache_only_changes_and_append_during_stop_scan(self):
+        project = hooks.ProjectMemory(self.workspace)
+        for name in (".pytest_cache", ".ruff_cache"):
+            if name == ".ruff_cache":
+                self.git("init", "-q")
+            self.codex("UserPromptSubmit")
+            cache = self.workspace / name
+            cache.mkdir()
+            (cache / "temp").touch()
+            self.assertEqual(self.codex("Stop"), {})
+
+        state = project.state_path("race")
+        receipt = "a" * 32
+        project.start_turn(state, receipt)
+        baseline = project.read_state(state)
+        scan = project.fingerprint
+
+        def concurrent_append():
+            (self.workspace / "result.txt").touch()
+            project.append("# Task\ndone", receipt)
+            return scan()
+
+        with patch.object(project, "fingerprint", side_effect=concurrent_append):
+            self.assertIsNone(project.finish_turn(state, baseline, True))
+        self.assertFalse(state.exists())
+
     def test_antigravity_recovers_before_and_pending_without_rescan(self):
         project = hooks.ProjectMemory(self.workspace)
         state = project.state_path("antigravity:conversation")
