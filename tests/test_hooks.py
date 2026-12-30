@@ -367,6 +367,47 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn("暂无长期笔记或日期日志", self.read())
         self.assertFalse(self.memory.exists())
 
+    def test_antigravity_recovers_before_and_pending_without_rescan(self):
+        project = hooks.ProjectMemory(self.workspace)
+        state = project.state_path("antigravity:conversation")
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1)
+        original = project.read_state(state)
+        (self.workspace / "early.txt").touch()
+        state.unlink()
+        self.antigravity("PreInvocation", invocationNum=1, initialNumSteps=4)
+        self.assertEqual(project.read_state(state), original)
+        stop = dict(fullyIdle=True, terminationReason="NO_TOOL_CALL")
+        result = self.antigravity("Stop", **stop)
+        self.assertIn(original["receipt"], result["reason"])
+        state.write_text(json.dumps({"receipt": "a" * 32}), encoding="utf-8")
+        self.antigravity("PreInvocation", invocationNum=2, initialNumSteps=5)
+        self.assertTrue(project.read_state(state)["pending"])
+        self.assertEqual(self.antigravity("Stop", **stop), {})
+        self.assertFalse(state.exists())
+        self.assertFalse(state.with_suffix(".backup").exists())
+
+    def test_antigravity_replayed_zero_recovers_same_step_but_rotates_on_new_step(self):
+        project = hooks.ProjectMemory(self.workspace)
+        state = project.state_path("antigravity:conversation")
+        first = dict(invocationNum=0, initialNumSteps=2)
+        self.antigravity("PreInvocation", **first)
+        original = project.read_state(state)
+        (self.workspace / "early.txt").touch()
+        state.unlink()
+        self.assertEqual(self.antigravity("PreInvocation", **first), {})
+        self.assertEqual(project.read_state(state), original)
+        stop = self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL")
+        self.assertIn(original["receipt"], stop["reason"])
+        state.unlink()
+        self.antigravity("PreInvocation", **first)
+        self.assertEqual(project.read_state(state), dict(original, pending=True))
+        state.unlink()
+        self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=6)
+        current = project.read_state(state)
+        self.assertNotEqual(current["receipt"], original["receipt"])
+        self.assertFalse(current.get("pending"))
+        self.assertEqual(current["step"], 6)
+
     def test_turn_prompt_keeps_only_receipt_and_reuses_session_command(self):
         codex_start = self.codex("SessionStart")["hookSpecificOutput"]["additionalContext"]
         antigravity_start = self.antigravity("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]

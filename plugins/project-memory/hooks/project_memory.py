@@ -1135,11 +1135,14 @@ class ProjectMemory:
             return state
         return None
 
-    def start_turn(self, state, receipt, step=None):
+    def ensure_runtime(self):
         self.runtime.mkdir(parents=True, exist_ok=True)
         ignore = self.runtime / ".gitignore"
         if same_resolved_path(ignore) and not ignore.exists():
             atomic_write(ignore, b"*\n")
+
+    def start_turn(self, state, receipt, step=None, *, recoverable=False):
+        self.ensure_runtime()
         self.prune_state()
         before = self.fingerprint()
         baseline = {
@@ -1148,12 +1151,38 @@ class ProjectMemory:
             "mode": self._last_scan_mode if before is not None else None,
             "step": step,
         }
-        atomic_write(state, json.dumps(baseline).encode("utf-8"))
+        with append_lock(self.runtime / ".turn.lock"):
+            self.save_turn(state, baseline, recoverable)
+
+    @staticmethod
+    def save_turn(state, baseline, recoverable):
+        data = json.dumps(baseline).encode("utf-8")
+        if recoverable:
+            # Never restore an older execution after a partial update.
+            backup = state.with_suffix(".backup")
+            backup.unlink(missing_ok=True)
+        atomic_write(state, data)
+        if recoverable:
+            atomic_write(backup, data)
+
+    def recover_turn(self, state):
+        # Only Antigravity can have further invocations before Stop.
+        backup = state.with_suffix(".backup")
+        if not backup.is_file() or not same_resolved_path(backup):
+            return None
+        with append_lock(self.runtime / ".turn.lock"):
+            current = self.read_state(state)
+            if current is not None:
+                return current
+            previous = self.read_state(backup)
+            if previous is not None:
+                atomic_write(state, json.dumps(previous).encode("utf-8"))
+            return previous
 
     def prune_state(self, max_age=timedelta(days=1)):
         cutoff = time.time() - max_age.total_seconds()
         for path in self.runtime.glob("*"):
-            is_state = bool(re.fullmatch(r"[a-f0-9]{64}\.json", path.name))
+            is_state = bool(re.fullmatch(r"[a-f0-9]{64}\.(?:json|backup)", path.name))
             is_draft = path.suffix.lower() == ".md"
             if not is_state and not is_draft:
                 continue
@@ -1174,7 +1203,12 @@ class ProjectMemory:
             baseline = json.loads(state.read_bytes())
         except (OSError, ValueError):
             return None
-        if not isinstance(baseline, dict):
+        if not isinstance(baseline, dict) or "before" not in baseline:
+            return None
+        step = baseline.get("step")
+        if step is not None and (type(step) is not int or step < 0):
+            return None
+        if not isinstance(baseline.get("pending", False), bool):
             return None
         receipt, before = baseline.get("receipt"), baseline.get("before")
         if not isinstance(receipt, str) or not RECEIPT_PATTERN.fullmatch(receipt):
@@ -1201,16 +1235,21 @@ class ProjectMemory:
             current_mode = self._last_scan_mode
             mode_compatible = expected_mode is None or current_mode is None or expected_mode == current_mode
             needs_log = after is not None and mode_compatible and before != after
+            if needs_log and self.existing_entry(receipt, date.today()):
+                # An active append may have completed during a slow scan.
+                needs_log = False
         else:
             needs_log = False
-        # A slow scan may have overlapped the start of the next turn.
-        if self.read_state(state) != baseline:
-            return None
-        if needs_log and retain_on_continue:
-            # Keep the original receipt until the continuation's final Stop.
-            atomic_write(state, json.dumps({**baseline, "pending": True}).encode("utf-8"))
-        else:
-            state.unlink(missing_ok=True)
+        # Compare and publish under the same lock as start_turn, after scanning.
+        with append_lock(self.runtime / ".turn.lock"):
+            if self.read_state(state) != baseline:
+                return None
+            if needs_log and retain_on_continue:
+                self.save_turn(state, {**baseline, "pending": True}, recoverable=True)
+            else:
+                if retain_on_continue:
+                    state.with_suffix(".backup").unlink(missing_ok=True)
+                state.unlink(missing_ok=True)
         return supplement_prompt(receipt) if needs_log else None
 
 
@@ -1289,6 +1328,9 @@ def antigravity_hook(event):
     if state is None:
         return {}
     baseline = project.read_state(state)
+    # A replayed first invocation still needs the original step and pending flag.
+    if baseline is None:
+        baseline = project.recover_turn(state)
     if name == "PreInvocation":
         step = event.get("initialNumSteps")
         if baseline is not None and (
@@ -1296,7 +1338,7 @@ def antigravity_hook(event):
         ):
             return {}
         receipt = uuid4().hex
-        project.start_turn(state, receipt, step)
+        project.start_turn(state, receipt, step, recoverable=True)
         return context(name, append_receipt_prompt(receipt), antigravity=True)
     if baseline is None:
         return {}
