@@ -24,6 +24,14 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 桌面端通过 **Customizations → Hooks** 查看。也可以通过 `agy plugin install ./plugins/project-memory` 安装同一个原生插件包，但包根 `plugins/project-memory/hooks.json` 直接调用 `python ./hooks/project_memory.py`，要求全局 `PATH` 中存在可用的 `python` 命令；使用 Conda、虚拟环境或未将 `python` 加入 `PATH` 时，优先使用 `python install.py antigravity`（安装器会把当前 Python 解释器和脚本的绝对路径写入 `~/.gemini/config/hooks.json`）。每个 Antigravity 配置只选一种安装方式。
 
+### 1.0.1 修复与升级
+
+Markdown 无需迁移。索引升级至 schema v4，解析器仍为 v4。首次索引检索会重建旧库，也可手动运行 `reindex`。升级前请用 `doctor` 检查并处理未完成的清除事务，核对未追加的草稿。
+
+- 索引同步检查文件身份和变化时间，`doctor` 会核对全部原文摘要。大语料召回保留中文短词、路径、标识符拆词和跨任务引用。重复任务 ID 默认不参与召回，`--include-history` 显示标识歧义，消除重复后再展开。
+- Git 工作区会检查 `.workbuddy/.hook-state/` 的实际跟踪和忽略状态。发现风险时，`status` 和 `doctor` 提示核对，暂停索引写入与草稿准备，检索可直读。插件不会覆盖已有忽略规则或取消 Git 跟踪。
+- 当日日志有未闭合的代码围栏时，追加会停止并报告位置。草稿正文不能手写独立的任务 ID 或回执注释，展示示例时请放进代码围栏。
+
 ### 1.0.0 正式发布与升级
 
 1.0.0 在 0.9.3 的基础上完成三平台（Windows / macOS / Ubuntu × Python 3.10 / 3.11 / 3.13）回归、双端真机会话验收及同条件性能/召回对照（详见 [1.0.0 验收报告](docs/benchmarks/1.0.0.md)）。
@@ -51,7 +59,7 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 升级前先处理旧会话尚未写入的草稿。更新后新开本地聊天，旧聊天里保存的命令可能仍指向旧版缓存。请勿把旧稿交给新一轮的 `draft` 命令。
 
-在新聊天中，把开局读取命令中的 `read` 换成 `status` 或 `doctor`，保留脚本路径和 `--workspace` 参数。核对首行版本与安装包是否一致（1.0.0 显示 `Project Memory 1.0.0`）。查看治理诊断请用 `doctor`。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
+在新聊天中，把开局读取命令中的 `read` 换成 `status` 或 `doctor`，保留脚本路径和 `--workspace` 参数。核对首行版本与安装包是否一致（1.0.1 显示 `Project Memory 1.0.1`）。查看治理诊断请用 `doctor`。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
 
 ## 工作区行为
 
