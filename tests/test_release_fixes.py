@@ -47,6 +47,17 @@ class ReleaseFixTests(unittest.TestCase):
         self.assertIn(b"concurrent change", self.summary.read_bytes())
         self.assertIn(A.encode(), self.log.read_bytes())
 
+    def test_weak_draft_reference_preserved(self):
+        self.p.ensure_runtime()
+        draft = self.p.runtime / ("e" * 32 + ".md")
+        note = f"# 下一轮计划\n- 待办：为 project_memory.py 增加回归用例，参考 {A}".encode()
+        draft.write_bytes(note)
+        plan = self.purge()
+        self.assertFalse(plan["impact"]["drafts"])
+        self.assertEqual(plan["review_drafts"], [draft.relative_to(self.p.root).as_posix()])
+        self.purge(plan["confirm_token"])
+        self.assertEqual(draft.read_bytes(), note)
+
     def test_concurrent_new_file_after_claim_is_never_overwritten(self):
         token = self.purge()["confirm_token"]
         before = self.log.read_bytes()

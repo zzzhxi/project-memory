@@ -96,20 +96,13 @@ def _cut(raw, numbers):
     return bom + kept.encode("utf-8", "surrogateescape") if kept else b""
 
 
-def _identifiers(text):
-    # Only keep digests in the recovery journal. A reference to a task ID
-    # alone is not evidence that another draft contains a copy.
-    return {_digest(word.encode()) for word in re.findall(r"[a-zA-Z0-9_]{12,}", text)
-            if not word.startswith(("t_", "d_"))}
-
-
 def _draft_key(hooks, title, body):
     title = hooks.HEADING_TIME.sub("", hooks.HEADING_DATE.sub("", hooks.normalize_title(title)))
     text = "\n".join(body).strip("\n")
-    return {"section": _digest((title + "\n" + text).encode()), "identifiers": sorted(_identifiers(text))}
+    return {"section": _digest((title + "\n" + text).encode())}
 
 
-def _draft_ranges(hooks, raw, tid, match_key, path):
+def _draft_ranges(hooks, raw, tid, match_key):
     # Only a complete draft section can be removed. A shared sentence or
     # a reference embedded in another task is never a whole-file match.
     lines = list(hooks.code_aware_lines(io.StringIO(raw.decode("utf-8-sig", "replace"), newline=None)))
@@ -136,14 +129,7 @@ def _draft_ranges(hooks, raw, tid, match_key, path):
                     line = line.replace("##", "###", 1)
                 body.append(line)
         exact = _draft_key(hooks, title, body)["section"] == match_key["section"]
-        # A single-note receipt draft must also reproduce a distinctive
-        # identifier from the target body before it qualifies as a copy.
-        notes = [line.strip() for line in body if line.strip()]
-        reference = (hooks.RECEIPT_PATTERN.fullmatch(path.stem) and len(starts) == 1
-                     and len(notes) == 1 and notes[0].split()[-1] == tid
-                     and _identifiers(notes[0]).intersection(match_key["identifiers"])
-                     and re.findall(r"(?:t_[0-9a-f]{12}|d_\w+_\d+_[0-9a-f]{12})", notes[0]) == [tid])
-        if ids == {tid} or (not ids and (exact or reference)):
+        if ids == {tid} or (not ids and exact):
             drop.update(set(range(start + 1, end + 1)) - receipts)
     return drop
 
@@ -231,10 +217,10 @@ def _plan(project, hooks, gov, tid, include_summary, today):
             if not drop and not (kind == "summary" and tid.encode() in raw):
                 continue
         elif kind == "drafts":
-            drop = _draft_ranges(hooks, raw, tid, match_key, path)
+            drop = _draft_ranges(hooks, raw, tid, match_key)
+            if tid.encode() in _cut(raw, drop):
+                warnings.append(rel)
             if not drop:
-                if tid.encode() in raw:
-                    warnings.append(rel)
                 continue
         result = _cut(raw, drop) if drop else raw
         delete = kind in CACHE or (kind == "drafts" and not result.strip())
@@ -402,9 +388,10 @@ def _execute(project, hooks, record, today, *, resuming):
                     # An independently replaced draft is outside the original
                     # confirmation. Never delete it or mistake it for a copy.
                     if path.exists() and not _claim_path(path, token, entry).exists():
-                        raw, identity = _read(path)
-                        changed = identity != entry["_identity"] or _digest(raw) != entry["_before"]
-                        if changed and not _draft_ranges(hooks, raw, plan["target_id"], plan["draft_key"], path):
+                        raw, _ = _read(path)
+                        # Recheck even an unchanged draft. Old journals could
+                        # list a mere citation with a shared filename.
+                        if not _draft_ranges(hooks, raw, plan["target_id"], plan["draft_key"]):
                             preserved.append(entry["path"])
                             continue
                 _apply_entry(project, hooks, kind, entry, token)
@@ -424,7 +411,7 @@ def _execute(project, hooks, record, today, *, resuming):
             continue
         _check_path(hooks, path)
         if kind == "drafts":
-            if _draft_ranges(hooks, path.read_bytes(), plan["target_id"], plan["draft_key"], path):
+            if _draft_ranges(hooks, path.read_bytes(), plan["target_id"], plan["draft_key"]):
                 raise OSError(f"发现新的匹配草稿 {path.name}，请核对后恢复。")
         elif kind != "index" or not impact["index"]:
             raise OSError(f"发现额外的索引或临时文件 {path.name}，请核对后恢复。")

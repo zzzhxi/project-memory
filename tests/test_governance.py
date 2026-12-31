@@ -303,7 +303,8 @@ class ProjectMemoryGovernanceTests(unittest.TestCase):
         self.run_cli("reindex", check=True)
         self.runtime.mkdir(parents=True, exist_ok=True)
         draft_file = self.runtime / ("b" * 32 + ".md")
-        draft_file.write_text(f"# 草稿\n\n- 包含 {secret_token} 与 t_444444444444\n", encoding="utf-8")
+        draft_file.write_text(f"# 草稿\n\n- 包含 {secret_token} 与 t_444444444444\n"
+                              "<!-- project-memory-task:t_444444444444 -->\n", encoding="utf-8")
         unrelated_draft = self.runtime / ("c" * 32 + ".md")
         unrelated_draft.write_text("# 无关草稿\n\n- 保留此草稿。\n", encoding="utf-8")
         tmp_idx = self.runtime / "index-stale.tmp"
