@@ -1,0 +1,3290 @@
+[
+  {
+    "id": "cache_policy_dec_1",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "decision",
+    "query": "二级缓存淘汰预热最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-10.md",
+        "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_dec_3",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "decision",
+    "query": "站内中文检索索引最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-19.md",
+        "heading": "## 10:15 确立站内中文检索索引初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_cont_2",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "continuation",
+    "query": "接着做报表导出尚未完成的测试收尾",
+    "file_filter": "src/export/csv_exporter.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复报表导出超时并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复报表导出超时并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-14.md",
+        "heading": "## 10:15 确立报表导出超时初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_cont_3",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "continuation",
+    "query": "上次二级缓存淘汰预热已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-10.md",
+        "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_dec_2",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "decision",
+    "query": "为什么报表导出改用了 CursorPaginator",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复报表导出超时并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-14.md",
+        "heading": "## 10:15 确立报表导出超时初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_conf_1",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "decision_conflict",
+    "query": "账单幂等扣款的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-01.md",
+        "heading": "## 10:15 确立账单幂等扣款初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-01.md",
+          "heading": "## 10:15 确立账单幂等扣款初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_conf_3",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "decision_conflict",
+    "query": "报表导出超时从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-14.md",
+        "heading": "## 10:15 确立报表导出超时初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-14.md",
+          "heading": "## 10:15 确立报表导出超时初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_file_1",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "file_location",
+    "query": "dispatch_webhook 和 verify_hmac_sha256 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_conf_2",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "decision_conflict",
+    "query": "之前计费账单是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-01.md",
+        "heading": "## 10:15 确立账单幂等扣款初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-01.md",
+          "heading": "## 10:15 确立账单幂等扣款初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_cont_3",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "continuation",
+    "query": "上次报表导出超时已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复报表导出超时并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复报表导出超时并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-14.md",
+        "heading": "## 10:15 确立报表导出超时初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_cause_2",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "cause",
+    "query": "为什么商品缓存之前会出现 CacheStampedeAlert",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-20.md",
+        "heading": "## 15:40 排查二级缓存淘汰预热线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-20.md",
+          "heading": "## 15:40 排查二级缓存淘汰预热线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_cause_3",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "cause",
+    "query": "Webhook 退避重试当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-28.md",
+        "heading": "## 15:40 排查Webhook 退避重试线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-28.md",
+          "heading": "## 15:40 排查Webhook 退避重试线上异常与根因"
+        },
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_cont_2",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "continuation",
+    "query": "接着做事件回调尚未完成的测试收尾",
+    "file_filter": "src/notify/webhook.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-25.md",
+        "heading": "## 10:15 确立Webhook 退避重试初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_06",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "OAuth 模块为什么放弃 SAML 2.0 联邦单点登录",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "billing_invoice_dec_3",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "decision",
+    "query": "账单幂等扣款最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-01.md",
+        "heading": "## 10:15 确立账单幂等扣款初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_cause_1",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "cause",
+    "query": "上次Webhook 退避重试线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-28.md",
+        "heading": "## 15:40 排查Webhook 退避重试线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-28.md",
+          "heading": "## 15:40 排查Webhook 退避重试线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_05",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "导出模块的 gRPC 流式压缩在哪里配置",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "auth_oauth_cont_2",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "continuation",
+    "query": "接着做认证登录尚未完成的测试收尾",
+    "file_filter": "src/auth/token_refresh.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-08.md",
+        "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_16",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "接着做 Terraform AWS RDS 多可用区故障切换演练",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "search_pipeline_cont_3",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "continuation",
+    "query": "上次站内中文检索索引已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-19.md",
+        "heading": "## 10:15 确立站内中文检索索引初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_10",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "Kafka 消费者组再平衡风暴的根因和修复方案",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "auth_oauth_cont_1",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "continuation",
+    "query": "继续上次的OAuth 令牌刷新修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-08.md",
+        "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_01",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "上次 Kubernetes Helm Chart 升级回滚的原因是什么",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "cache_policy_err_3",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "error_location",
+    "query": "提交 4d5e6f7 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_cont_1",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "continuation",
+    "query": "继续上次的报表导出超时修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复报表导出超时并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复报表导出超时并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-14.md",
+        "heading": "## 10:15 确立报表导出超时初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_12",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "移动端 iOS SwiftUI 深色模式闪屏在哪个提交修复",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "auth_oauth_cont_3",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "continuation",
+    "query": "上次OAuth 令牌刷新已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-08.md",
+        "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_err_3",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "error_location",
+    "query": "提交 3c4d5e6 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_dec_2",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "decision",
+    "query": "为什么事件回调改用了 compute_jitter_delay",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-25.md",
+        "heading": "## 10:15 确立Webhook 退避重试初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_dec_2",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "decision",
+    "query": "为什么站内搜索改用了 parse_boolean_query",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-19.md",
+        "heading": "## 10:15 确立站内中文检索索引初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_dec_2",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "decision",
+    "query": "为什么计费账单改用了 IdempotencyGuard",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-20.md",
+          "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-01.md",
+        "heading": "## 10:15 确立账单幂等扣款初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_02",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "GraphQL 订阅断连自动重连机制在哪个文件实现",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "search_pipeline_cont_2",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "continuation",
+    "query": "接着做站内搜索尚未完成的测试收尾",
+    "file_filter": "src/search/indexer.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-19.md",
+        "heading": "## 10:15 确立站内中文检索索引初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_err_1",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "error_location",
+    "query": "CacheStampedeAlert 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-20.md",
+        "heading": "## 15:40 排查二级缓存淘汰预热线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-20.md",
+          "heading": "## 15:40 排查二级缓存淘汰预热线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_cause_1",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "cause",
+    "query": "上次二级缓存淘汰预热线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-20.md",
+        "heading": "## 15:40 排查二级缓存淘汰预热线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-20.md",
+          "heading": "## 15:40 排查二级缓存淘汰预热线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_conf_1",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "decision_conflict",
+    "query": "OAuth 令牌刷新的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-08.md",
+        "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-08.md",
+          "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_file_2",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "file_location",
+    "query": "Webhook 退避重试涉及哪些代码文件和测试文件",
+    "file_filter": "src/notify/backoff.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+        },
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_conf_2",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "decision_conflict",
+    "query": "之前认证登录是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-08.md",
+        "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-08.md",
+          "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_conf_2",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "decision_conflict",
+    "query": "之前站内搜索是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-19.md",
+        "heading": "## 10:15 确立站内中文检索索引初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-19.md",
+          "heading": "## 10:15 确立站内中文检索索引初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_conf_3",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "decision_conflict",
+    "query": "OAuth 令牌刷新从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-08.md",
+        "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-08.md",
+          "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_cause_1",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "cause",
+    "query": "上次报表导出超时线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-19.md",
+        "heading": "## 15:40 排查报表导出超时线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-19.md",
+          "heading": "## 15:40 排查报表导出超时线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_err_2",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_l1_lru_stampede_protection 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_dec_3",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "decision",
+    "query": "Webhook 退避重试最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-25.md",
+        "heading": "## 10:15 确立Webhook 退避重试初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_15",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "站内搜索接入 BERT 向量重排模型的评估结论",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "search_pipeline_cont_1",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "continuation",
+    "query": "继续上次的站内中文检索索引修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-19.md",
+        "heading": "## 10:15 确立站内中文检索索引初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_conf_3",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "decision_conflict",
+    "query": "站内中文检索索引从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-19.md",
+        "heading": "## 10:15 确立站内中文检索索引初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-19.md",
+          "heading": "## 10:15 确立站内中文检索索引初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_07",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "支付网关对接 Stripe Webhook 退款争议的代码位置",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "cache_policy_file_1",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "file_location",
+    "query": "ShardedLRU 和 coalesce_cache_miss 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_cause_3",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "cause",
+    "query": "二级缓存淘汰预热当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-20.md",
+        "heading": "## 15:40 排查二级缓存淘汰预热线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-20.md",
+          "heading": "## 15:40 排查二级缓存淘汰预热线上异常与根因"
+        },
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_file_3",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "file_location",
+    "query": "旧文件 src/notify/http_push.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_err_3",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "error_location",
+    "query": "提交 f5a6b72 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_cause_3",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "cause",
+    "query": "OAuth 令牌刷新当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-22.md",
+        "heading": "## 15:40 排查OAuth 令牌刷新线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-22.md",
+          "heading": "## 15:40 排查OAuth 令牌刷新线上异常与根因"
+        },
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_dec_3",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "decision",
+    "query": "报表导出超时最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-14.md",
+        "heading": "## 10:15 确立报表导出超时初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_cause_3",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "cause",
+    "query": "账单幂等扣款当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-13.md",
+        "heading": "## 15:40 排查账单幂等扣款线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-13.md",
+          "heading": "## 15:40 排查账单幂等扣款线上异常与根因"
+        },
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_cause_2",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "cause",
+    "query": "为什么站内搜索之前会出现 OperationalError",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-26.md",
+        "heading": "## 15:40 排查站内中文检索索引线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-26.md",
+          "heading": "## 15:40 排查站内中文检索索引线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_file_2",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "file_location",
+    "query": "站内中文检索索引涉及哪些代码文件和测试文件",
+    "file_filter": "src/search/query_parser.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+        },
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_cause_3",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "cause",
+    "query": "报表导出超时当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-19.md",
+        "heading": "## 15:40 排查报表导出超时线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-19.md",
+          "heading": "## 15:40 排查报表导出超时线上异常与根因"
+        },
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_cause_3",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "cause",
+    "query": "站内中文检索索引当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-26.md",
+        "heading": "## 15:40 排查站内中文检索索引线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-26.md",
+          "heading": "## 15:40 排查站内中文检索索引线上异常与根因"
+        },
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_cont_1",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "continuation",
+    "query": "继续上次的Webhook 退避重试修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-25.md",
+        "heading": "## 10:15 确立Webhook 退避重试初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_13",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "账单系统对接区块链智能合约清算的决策记录",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "webhook_retry_cont_3",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "continuation",
+    "query": "上次Webhook 退避重试已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-25.md",
+        "heading": "## 10:15 确立Webhook 退避重试初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_conf_2",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "decision_conflict",
+    "query": "之前商品缓存是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-10.md",
+        "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-10.md",
+          "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_cont_1",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "continuation",
+    "query": "继续上次的二级缓存淘汰预热修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-10.md",
+        "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_err_3",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "error_location",
+    "query": "提交 e4f5a61 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复报表导出超时并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复报表导出超时并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_18",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "Webhook 队列切换到 RabbitMQ 延迟插件的改造记录",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "webhook_retry_conf_1",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "decision_conflict",
+    "query": "Webhook 退避重试的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-25.md",
+        "heading": "## 10:15 确立Webhook 退避重试初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-25.md",
+          "heading": "## 10:15 确立Webhook 退避重试初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_conf_1",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "decision_conflict",
+    "query": "报表导出超时的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-14.md",
+        "heading": "## 10:15 确立报表导出超时初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-14.md",
+          "heading": "## 10:15 确立报表导出超时初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_17",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "Docker Buildx ARM64 交叉编译报错怎么定位的",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "u_dev_03",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "继续上次的 WebRTC 音视频信令打洞修复",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "search_pipeline_cause_1",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "cause",
+    "query": "上次站内中文检索索引线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-26.md",
+        "heading": "## 15:40 排查站内中文检索索引线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-26.md",
+          "heading": "## 15:40 排查站内中文检索索引线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_dec_1",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "decision",
+    "query": "站内中文检索索引最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-19.md",
+        "heading": "## 10:15 确立站内中文检索索引初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_file_3",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "file_location",
+    "query": "旧文件 src/export/legacy_dump.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复报表导出超时并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复报表导出超时并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_file_3",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "file_location",
+    "query": "旧文件 src/search/like_scan.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_dec_1",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "decision",
+    "query": "报表导出超时最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-14.md",
+        "heading": "## 10:15 确立报表导出超时初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_file_2",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "file_location",
+    "query": "报表导出超时涉及哪些代码文件和测试文件",
+    "file_filter": "src/export/paginator.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复报表导出超时并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复报表导出超时并补充核心实现"
+        },
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_file_2",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "file_location",
+    "query": "OAuth 令牌刷新涉及哪些代码文件和测试文件",
+    "file_filter": "src/auth/session_store.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+        },
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_err_1",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "error_location",
+    "query": "WebhookDeliveryTimeout 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-28.md",
+        "heading": "## 15:40 排查Webhook 退避重试线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-28.md",
+          "heading": "## 15:40 排查Webhook 退避重试线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_err_3",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "error_location",
+    "query": "提交 1a2b3c4 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-20.md",
+        "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-20.md",
+          "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_conf_2",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "decision_conflict",
+    "query": "之前事件回调是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-25.md",
+        "heading": "## 10:15 确立Webhook 退避重试初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-25.md",
+          "heading": "## 10:15 确立Webhook 退避重试初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_14",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "Nginx Ingress TLS 1.3 零往返握手配置冲突怎么解决的",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "billing_invoice_cause_1",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "cause",
+    "query": "上次账单幂等扣款线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-13.md",
+        "heading": "## 15:40 排查账单幂等扣款线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-13.md",
+          "heading": "## 15:40 排查账单幂等扣款线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_cause_2",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "cause",
+    "query": "为什么认证登录之前会出现 InvalidGrantError",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-22.md",
+        "heading": "## 15:40 排查OAuth 令牌刷新线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-22.md",
+          "heading": "## 15:40 排查OAuth 令牌刷新线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_err_2",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_cursor_pagination_empty_export 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复报表导出超时并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复报表导出超时并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_file_1",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "file_location",
+    "query": "post_ledger_entry 和 render_invoice_pdf 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-20.md",
+        "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-20.md",
+          "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_err_1",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "error_location",
+    "query": "OperationalError 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-26.md",
+        "heading": "## 15:40 排查站内中文检索索引线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-26.md",
+          "heading": "## 15:40 排查站内中文检索索引线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_11",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "缓存层为什么没有选用 Memcached 一致性哈希",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "u_dev_04",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "PostgreSQL 逻辑复制槽积压告警是如何排查的",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "auth_oauth_cause_1",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "cause",
+    "query": "上次OAuth 令牌刷新线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-22.md",
+        "heading": "## 15:40 排查OAuth 令牌刷新线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-22.md",
+          "heading": "## 15:40 排查OAuth 令牌刷新线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_err_3",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "error_location",
+    "query": "提交 2b3c4d5 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_file_3",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "file_location",
+    "query": "旧文件 src/auth/oauth_v1.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_conf_2",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "decision_conflict",
+    "query": "之前报表导出是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-14.md",
+        "heading": "## 10:15 确立报表导出超时初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新报表导出超时架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-14.md",
+          "heading": "## 10:15 确立报表导出超时初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_cont_3",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "continuation",
+    "query": "上次账单幂等扣款已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-20.md",
+        "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-20.md",
+          "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-01.md",
+        "heading": "## 10:15 确立账单幂等扣款初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_file_1",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "file_location",
+    "query": "refresh_access_token 和 rotate_refresh_jti 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_dec_1",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "decision",
+    "query": "OAuth 令牌刷新最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-08.md",
+        "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_file_1",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "file_location",
+    "query": "stream_csv_rows 和 build_export_query 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复报表导出超时并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复报表导出超时并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_08",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "Elasticsearch 分片重平衡慢是因为什么",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "search_pipeline_file_1",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "file_location",
+    "query": "rebuild_search_catalog 和 TrigramMatcher 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_cause_2",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "cause",
+    "query": "为什么计费账单之前会出现 DuplicateChargeError",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-13.md",
+        "heading": "## 15:40 排查账单幂等扣款线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-13.md",
+          "heading": "## 15:40 排查账单幂等扣款线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_conf_3",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "decision_conflict",
+    "query": "二级缓存淘汰预热从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-10.md",
+        "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-10.md",
+          "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_conf_1",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "decision_conflict",
+    "query": "站内中文检索索引的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-19.md",
+        "heading": "## 10:15 确立站内中文检索索引初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新站内中文检索索引架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-19.md",
+          "heading": "## 10:15 确立站内中文检索索引初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_cause_2",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "cause",
+    "query": "为什么事件回调之前会出现 WebhookDeliveryTimeout",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-28.md",
+        "heading": "## 15:40 排查Webhook 退避重试线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-28.md",
+          "heading": "## 15:40 排查Webhook 退避重试线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_conf_1",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "decision_conflict",
+    "query": "二级缓存淘汰预热的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-10.md",
+        "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-10.md",
+          "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_dec_3",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "decision",
+    "query": "二级缓存淘汰预热最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-10.md",
+        "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_dec_1",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "decision",
+    "query": "账单幂等扣款最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-01.md",
+        "heading": "## 10:15 确立账单幂等扣款初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "search_pipeline_err_2",
+    "split": "dev",
+    "family": "search_pipeline",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_trigram_fallback_short_cjk 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复站内中文检索索引并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_err_2",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_idempotent_charge_dedup 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-20.md",
+        "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-20.md",
+          "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_file_2",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "file_location",
+    "query": "账单幂等扣款涉及哪些代码文件和测试文件",
+    "file_filter": "src/billing/invoice_pdf.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-20.md",
+        "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-20.md",
+          "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+        },
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_err_1",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "error_location",
+    "query": "QueryTimeoutError 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-19.md",
+        "heading": "## 15:40 排查报表导出超时线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-19.md",
+          "heading": "## 15:40 排查报表导出超时线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_dec_3",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "decision",
+    "query": "OAuth 令牌刷新最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-08.md",
+        "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_conf_3",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "decision_conflict",
+    "query": "账单幂等扣款从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-01.md",
+        "heading": "## 10:15 确立账单幂等扣款初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新账单幂等扣款架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-01.md",
+          "heading": "## 10:15 确立账单幂等扣款初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_conf_3",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "decision_conflict",
+    "query": "Webhook 退避重试从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-25.md",
+        "heading": "## 10:15 确立Webhook 退避重试初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-25.md",
+          "heading": "## 10:15 确立Webhook 退避重试初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_err_2",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_concurrent_refresh_singleflight 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_dec_2",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "decision",
+    "query": "为什么认证登录改用了 SessionRevoker",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新OAuth 令牌刷新架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复OAuth 令牌刷新并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-08.md",
+        "heading": "## 10:15 确立OAuth 令牌刷新初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_file_2",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "file_location",
+    "query": "二级缓存淘汰预热涉及哪些代码文件和测试文件",
+    "file_filter": "src/cache/warmer.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+        },
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "auth_oauth_err_1",
+    "split": "dev",
+    "family": "auth_oauth",
+    "category": "error_location",
+    "query": "InvalidGrantError 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-22.md",
+        "heading": "## 15:40 排查OAuth 令牌刷新线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-22.md",
+          "heading": "## 15:40 排查OAuth 令牌刷新线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_cont_1",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "continuation",
+    "query": "继续上次的账单幂等扣款修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-20.md",
+        "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-20.md",
+          "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-01.md",
+        "heading": "## 10:15 确立账单幂等扣款初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_dec_2",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "decision",
+    "query": "为什么商品缓存改用了 warm_hot_catalog",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新二级缓存淘汰预热架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-10.md",
+        "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_file_3",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "file_location",
+    "query": "旧文件 src/cache/redis_only.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "webhook_retry_err_2",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_hmac_signature_and_jitter_backoff 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复Webhook 退避重试并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_err_1",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "error_location",
+    "query": "DuplicateChargeError 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-13.md",
+        "heading": "## 15:40 排查账单幂等扣款线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-13.md",
+          "heading": "## 15:40 排查账单幂等扣款线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_cont_2",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "continuation",
+    "query": "接着做计费账单尚未完成的测试收尾",
+    "file_filter": "src/billing/ledger.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-20.md",
+        "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-20.md",
+          "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-01.md",
+        "heading": "## 10:15 确立账单幂等扣款初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "cache_policy_cont_2",
+    "split": "dev",
+    "family": "cache_policy",
+    "category": "continuation",
+    "query": "接着做商品缓存尚未完成的测试收尾",
+    "file_filter": "src/cache/lru_store.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复二级缓存淘汰预热并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-10.md",
+        "heading": "## 10:15 确立二级缓存淘汰预热初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_dev_09",
+    "split": "dev",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "继续优化前端 React 虚拟滚动表格白屏问题",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "webhook_retry_dec_1",
+    "split": "dev",
+    "family": "webhook_retry",
+    "category": "decision",
+    "query": "Webhook 退避重试最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新Webhook 退避重试架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-25.md",
+        "heading": "## 10:15 确立Webhook 退避重试初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "billing_invoice_file_3",
+    "split": "dev",
+    "family": "billing_invoice",
+    "category": "file_location",
+    "query": "旧文件 src/billing/charge_sync.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-20.md",
+        "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-20.md",
+          "heading": "## 14:20 修复账单幂等扣款并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "export_timeout_cause_2",
+    "split": "dev",
+    "family": "export_timeout",
+    "category": "cause",
+    "query": "为什么报表导出之前会出现 QueryTimeoutError",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-19.md",
+        "heading": "## 15:40 排查报表导出超时线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-19.md",
+          "heading": "## 15:40 排查报表导出超时线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  }
+]

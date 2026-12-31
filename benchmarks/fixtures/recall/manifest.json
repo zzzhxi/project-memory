@@ -1,0 +1,36 @@
+{
+  "generator_version": "recall-fixture-v1",
+  "seed": 812,
+  "ref_date": "2026-12-31",
+  "corpus_files": 45,
+  "dev_families": [
+    "auth_oauth",
+    "billing_invoice",
+    "cache_policy",
+    "export_timeout",
+    "search_pipeline",
+    "webhook_retry"
+  ],
+  "holdout_families": [
+    "import_excel",
+    "media_transcode",
+    "metrics_otlp",
+    "rbac_audit",
+    "scheduler_cron",
+    "sync_conflict"
+  ],
+  "counts": {
+    "dev_answerable": 108,
+    "dev_unanswerable": 18,
+    "holdout_answerable": 108,
+    "holdout_unanswerable": 18
+  },
+  "categories": [
+    "cause",
+    "continuation",
+    "decision",
+    "decision_conflict",
+    "error_location",
+    "file_location"
+  ]
+}

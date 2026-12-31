@@ -1,0 +1,3290 @@
+[
+  {
+    "id": "u_hold_17",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "机器学习特征仓库 Feast 在线推理延迟优化记录",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "rbac_audit_file_1",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "file_location",
+    "query": "evaluate_role_graph 和 verify_audit_signature 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_file_2",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "file_location",
+    "query": "定时任务防重入与夏令时漂移涉及哪些代码文件和测试文件",
+    "file_filter": "src/scheduler/lease.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-19.md",
+        "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-19.md",
+          "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+        },
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_err_3",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "error_location",
+    "query": "提交 8b9c0d1 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_file_2",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "file_location",
+    "query": "离线同步冲突合并涉及哪些代码文件和测试文件",
+    "file_filter": "src/sync/clock.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+        },
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_file_1",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "file_location",
+    "query": "compute_next_fire_utc 和 dispatch_due_jobs 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-19.md",
+        "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-19.md",
+          "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_cause_2",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "cause",
+    "query": "为什么音视频处理之前会出现 OOMKilled (exit 137)",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-17.md",
+        "heading": "## 15:40 排查视频切片转码队列线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-17.md",
+          "heading": "## 15:40 排查视频切片转码队列线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_05",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "离线同步接入 Automerge CRDT Rust WASM 模块的进展",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "metrics_otlp_dec_1",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "decision",
+    "query": "遥测指标采样与 OTLP 批上传最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-06.md",
+        "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_cause_1",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "cause",
+    "query": "上次离线同步冲突合并线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-23.md",
+        "heading": "## 15:40 排查离线同步冲突合并线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-23.md",
+          "heading": "## 15:40 排查离线同步冲突合并线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_conf_3",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "decision_conflict",
+    "query": "定时任务防重入与夏令时漂移从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-09-27.md",
+        "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-09-27.md",
+          "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_conf_3",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "decision_conflict",
+    "query": "离线同步冲突合并从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-13.md",
+        "heading": "## 10:15 确立离线同步冲突合并初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-13.md",
+          "heading": "## 10:15 确立离线同步冲突合并初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_file_3",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "file_location",
+    "query": "旧文件 src/media/ffmpeg_batch.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_dec_2",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "decision",
+    "query": "为什么数据导入改用了 SchemaValidator",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-16.md",
+        "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_14",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "继续完成 DNSSEC 密钥轮换自动化脚本测试",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "sync_conflict_file_1",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "file_location",
+    "query": "merge_offline_delta 和 resolve_field_conflict 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_conf_2",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "decision_conflict",
+    "query": "之前权限审计是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-09-30.md",
+        "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-09-30.md",
+          "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_err_3",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "error_location",
+    "query": "提交 6f7a8b9 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_file_1",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "file_location",
+    "query": "iter_sheet_rows 和 detect_csv_encoding 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_cause_3",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "cause",
+    "query": "大表格流式导入编码异常当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-25.md",
+        "heading": "## 15:40 排查大表格流式导入编码异常线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-25.md",
+          "heading": "## 15:40 排查大表格流式导入编码异常线上异常与根因"
+        },
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_16",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "Rust Tokio 异步任务饥饿导致心跳超时怎么解决的",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "u_hold_07",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "表格导入支持 Apache Parquet 列式压缩的代码入口",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "media_transcode_cause_3",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "cause",
+    "query": "视频切片转码队列当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-17.md",
+        "heading": "## 15:40 排查视频切片转码队列线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-17.md",
+          "heading": "## 15:40 排查视频切片转码队列线上异常与根因"
+        },
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_err_3",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "error_location",
+    "query": "提交 7a8b9c0 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-19.md",
+        "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-19.md",
+          "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_conf_1",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "decision_conflict",
+    "query": "大表格流式导入编码异常的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-16.md",
+        "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-16.md",
+          "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_err_2",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_cycle_detection_and_hash_chain_audit 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_dec_3",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "decision",
+    "query": "视频切片转码队列最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-04.md",
+        "heading": "## 10:15 确立视频切片转码队列初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_conf_2",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "decision_conflict",
+    "query": "之前可观测遥测是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-06.md",
+        "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-06.md",
+          "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_err_1",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "error_location",
+    "query": "RecursionError 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-12.md",
+        "heading": "## 15:40 排查角色权限继承与审计日志签名线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-12.md",
+          "heading": "## 15:40 排查角色权限继承与审计日志签名线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_cont_2",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "continuation",
+    "query": "接着做权限审计尚未完成的测试收尾",
+    "file_filter": "src/security/rbac.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-30.md",
+        "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_conf_1",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "decision_conflict",
+    "query": "离线同步冲突合并的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-13.md",
+        "heading": "## 10:15 确立离线同步冲突合并初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-13.md",
+          "heading": "## 10:15 确立离线同步冲突合并初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_03",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "Android Kotlin 协程泄漏是在哪个文件定位到的",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "import_excel_cont_2",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "continuation",
+    "query": "接着做数据导入尚未完成的测试收尾",
+    "file_filter": "src/ingest/xlsx_reader.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-16.md",
+        "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_conf_2",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "decision_conflict",
+    "query": "之前音视频处理是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-04.md",
+        "heading": "## 10:15 确立视频切片转码队列初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-04.md",
+          "heading": "## 10:15 确立视频切片转码队列初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_cont_1",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "continuation",
+    "query": "继续上次的定时任务防重入与夏令时漂移修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-19.md",
+        "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-19.md",
+          "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-27.md",
+        "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_err_2",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_streaming_xlsx_gb18030_bom 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_conf_3",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "decision_conflict",
+    "query": "视频切片转码队列从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-04.md",
+        "heading": "## 10:15 确立视频切片转码队列初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-04.md",
+          "heading": "## 10:15 确立视频切片转码队列初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_cause_3",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "cause",
+    "query": "遥测指标采样与 OTLP 批上传当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-15.md",
+        "heading": "## 15:40 排查遥测指标采样与 OTLP 批上传线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-15.md",
+          "heading": "## 15:40 排查遥测指标采样与 OTLP 批上传线上异常与根因"
+        },
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_cause_2",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "cause",
+    "query": "为什么可观测遥测之前会出现 TelemetryDropError",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-15.md",
+        "heading": "## 15:40 排查遥测指标采样与 OTLP 批上传线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-15.md",
+          "heading": "## 15:40 排查遥测指标采样与 OTLP 批上传线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_11",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "MySQL InnoDB 间隙锁死锁日志在哪里分析的",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "metrics_otlp_file_2",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "file_location",
+    "query": "遥测指标采样与 OTLP 批上传涉及哪些代码文件和测试文件",
+    "file_filter": "src/telemetry/sampler.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+        },
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_04",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "视频转码集群启用 NVIDIA NVENC 硬件加速卡的选型决策",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "import_excel_conf_3",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "decision_conflict",
+    "query": "大表格流式导入编码异常从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-16.md",
+        "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-16.md",
+          "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_cause_2",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "cause",
+    "query": "为什么调度引擎之前会出现 DuplicateJobExecution",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-10.md",
+        "heading": "## 15:40 排查定时任务防重入与夏令时漂移线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-10.md",
+          "heading": "## 15:40 排查定时任务防重入与夏令时漂移线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_12",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "遥测系统接入 Jaeger Cassandra 存储后端的配置变更",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "scheduler_cron_conf_2",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "decision_conflict",
+    "query": "之前调度引擎是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-09-27.md",
+        "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-09-27.md",
+          "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_cause_1",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "cause",
+    "query": "上次遥测指标采样与 OTLP 批上传线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-15.md",
+        "heading": "## 15:40 排查遥测指标采样与 OTLP 批上传线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-15.md",
+          "heading": "## 15:40 排查遥测指标采样与 OTLP 批上传线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_file_3",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "file_location",
+    "query": "旧文件 src/ingest/excel_loader.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_conf_1",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "decision_conflict",
+    "query": "视频切片转码队列的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-04.md",
+        "heading": "## 10:15 确立视频切片转码队列初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-04.md",
+          "heading": "## 10:15 确立视频切片转码队列初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_cont_1",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "continuation",
+    "query": "继续上次的离线同步冲突合并修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-13.md",
+        "heading": "## 10:15 确立离线同步冲突合并初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_dec_1",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "decision",
+    "query": "大表格流式导入编码异常最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-16.md",
+        "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_cont_2",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "continuation",
+    "query": "接着做端云同步尚未完成的测试收尾",
+    "file_filter": "src/sync/merge_engine.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-13.md",
+        "heading": "## 10:15 确立离线同步冲突合并初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_conf_1",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "decision_conflict",
+    "query": "定时任务防重入与夏令时漂移的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-09-27.md",
+        "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-09-27.md",
+          "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_cont_3",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "continuation",
+    "query": "上次视频切片转码队列已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-04.md",
+        "heading": "## 10:15 确立视频切片转码队列初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_cont_3",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "continuation",
+    "query": "上次定时任务防重入与夏令时漂移已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-19.md",
+        "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-19.md",
+          "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-27.md",
+        "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_06",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "定时调度器迁移到 Temporal 工作流引擎的方案对比",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "import_excel_cause_2",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "cause",
+    "query": "为什么数据导入之前会出现 UnicodeDecodeError",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-25.md",
+        "heading": "## 15:40 排查大表格流式导入编码异常线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-25.md",
+          "heading": "## 15:40 排查大表格流式导入编码异常线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_cont_2",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "continuation",
+    "query": "接着做调度引擎尚未完成的测试收尾",
+    "file_filter": "src/scheduler/cron_runner.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-19.md",
+        "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-19.md",
+          "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-27.md",
+        "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_cause_2",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "cause",
+    "query": "为什么端云同步之前会出现 SyncDataLossWarning",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-23.md",
+        "heading": "## 15:40 排查离线同步冲突合并线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-23.md",
+          "heading": "## 15:40 排查离线同步冲突合并线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_01",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "上次 Envoy 服务网格熔断器误触发的原因",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "scheduler_cron_dec_3",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "decision",
+    "query": "定时任务防重入与夏令时漂移最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-27.md",
+        "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_02",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "继续做 ClickHouse 物化视图冷热分层存储迁移",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "metrics_otlp_conf_3",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "decision_conflict",
+    "query": "遥测指标采样与 OTLP 批上传从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-06.md",
+        "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-06.md",
+          "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_conf_3",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "decision_conflict",
+    "query": "角色权限继承与审计日志签名从初期方案到替代方案的决策演变",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-09-30.md",
+        "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-09-30.md",
+          "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_err_1",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "error_location",
+    "query": "TelemetryDropError 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-15.md",
+        "heading": "## 15:40 排查遥测指标采样与 OTLP 批上传线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-15.md",
+          "heading": "## 15:40 排查遥测指标采样与 OTLP 批上传线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_13",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "权限系统改为 OPA Rego 策略引擎的迁移计划",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "media_transcode_err_1",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "error_location",
+    "query": "OOMKilled (exit 137) 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-17.md",
+        "heading": "## 15:40 排查视频切片转码队列线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-17.md",
+          "heading": "## 15:40 排查视频切片转码队列线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_dec_2",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "decision",
+    "query": "为什么可观测遥测改用了 TailErrorSampler",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-06.md",
+        "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_cont_3",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "continuation",
+    "query": "上次大表格流式导入编码异常已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-16.md",
+        "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_dec_3",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "decision",
+    "query": "大表格流式导入编码异常最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-16.md",
+        "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_err_1",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "error_location",
+    "query": "SyncDataLossWarning 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-23.md",
+        "heading": "## 15:40 排查离线同步冲突合并线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-23.md",
+          "heading": "## 15:40 排查离线同步冲突合并线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_file_1",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "file_location",
+    "query": "run_transcode_job 和 probe_video_streams 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_dec_2",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "decision",
+    "query": "为什么调度引擎改用了 LeaseFencer",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-19.md",
+          "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-27.md",
+        "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_file_3",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "file_location",
+    "query": "旧文件 src/telemetry/statsd_push.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_09",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "零信任 SPIFFE/SPIRE 双向证书轮换报错原因",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "metrics_otlp_file_1",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "file_location",
+    "query": "OtlpBatchExporter 和 flush_metric_ring 在哪个文件里修改过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_file_2",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "file_location",
+    "query": "视频切片转码队列涉及哪些代码文件和测试文件",
+    "file_filter": "src/media/hls_muxer.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+        },
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_cont_1",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "continuation",
+    "query": "继续上次的大表格流式导入编码异常修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-16.md",
+        "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_file_3",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "file_location",
+    "query": "旧文件 src/scheduler/simple_timer.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-19.md",
+        "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-19.md",
+          "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_file_2",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "file_location",
+    "query": "大表格流式导入编码异常涉及哪些代码文件和测试文件",
+    "file_filter": "src/ingest/schema_check.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-25.md",
+        "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-25.md",
+          "heading": "## 14:20 修复大表格流式导入编码异常并补充核心实现"
+        },
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_cause_1",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "cause",
+    "query": "上次角色权限继承与审计日志签名线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-12.md",
+        "heading": "## 15:40 排查角色权限继承与审计日志签名线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-12.md",
+          "heading": "## 15:40 排查角色权限继承与审计日志签名线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_cont_3",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "continuation",
+    "query": "上次角色权限继承与审计日志签名已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-30.md",
+        "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_dec_1",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "decision",
+    "query": "定时任务防重入与夏令时漂移最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-27.md",
+        "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-27.md",
+        "heading": "## 10:15 确立定时任务防重入与夏令时漂移初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_dec_2",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "decision",
+    "query": "为什么端云同步改用了 VectorClock",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-13.md",
+        "heading": "## 10:15 确立离线同步冲突合并初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_err_3",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "error_location",
+    "query": "提交 5e6f7a8 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_dec_1",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "decision",
+    "query": "视频切片转码队列最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-04.md",
+        "heading": "## 10:15 确立视频切片转码队列初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_15",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "CDN 边缘计算 Cloudflare Workers 缓存穿透排查",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "import_excel_err_1",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "error_location",
+    "query": "UnicodeDecodeError 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-25.md",
+        "heading": "## 15:40 排查大表格流式导入编码异常线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-25.md",
+          "heading": "## 15:40 排查大表格流式导入编码异常线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_dec_3",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "decision",
+    "query": "角色权限继承与审计日志签名最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-30.md",
+        "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_cause_1",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "cause",
+    "query": "上次视频切片转码队列线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-17.md",
+        "heading": "## 15:40 排查视频切片转码队列线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-17.md",
+          "heading": "## 15:40 排查视频切片转码队列线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_cause_3",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "cause",
+    "query": "角色权限继承与审计日志签名当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-12.md",
+        "heading": "## 15:40 排查角色权限继承与审计日志签名线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-12.md",
+          "heading": "## 15:40 排查角色权限继承与审计日志签名线上异常与根因"
+        },
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_conf_1",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "decision_conflict",
+    "query": "遥测指标采样与 OTLP 批上传的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-06.md",
+        "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-06.md",
+          "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_cont_1",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "continuation",
+    "query": "继续上次的遥测指标采样与 OTLP 批上传修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-06.md",
+        "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_cont_2",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "continuation",
+    "query": "接着做可观测遥测尚未完成的测试收尾",
+    "file_filter": "src/telemetry/otlp_sink.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-06.md",
+        "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_cause_1",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "cause",
+    "query": "上次大表格流式导入编码异常线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-25.md",
+        "heading": "## 15:40 排查大表格流式导入编码异常线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-25.md",
+          "heading": "## 15:40 排查大表格流式导入编码异常线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_cause_1",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "cause",
+    "query": "上次定时任务防重入与夏令时漂移线上异常的根因是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-10.md",
+        "heading": "## 15:40 排查定时任务防重入与夏令时漂移线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-10.md",
+          "heading": "## 15:40 排查定时任务防重入与夏令时漂移线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_err_2",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_dst_transition_and_lease_fencing 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-19.md",
+        "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-19.md",
+          "heading": "## 14:20 修复定时任务防重入与夏令时漂移并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_err_1",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "error_location",
+    "query": "DuplicateJobExecution 报错记录在哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-10.md",
+        "heading": "## 15:40 排查定时任务防重入与夏令时漂移线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-10.md",
+          "heading": "## 15:40 排查定时任务防重入与夏令时漂移线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_conf_1",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "decision_conflict",
+    "query": "角色权限继承与审计日志签名的旧方案和新方案有什么冲突，现在以哪个为准",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-09-30.md",
+        "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-09-30.md",
+          "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_dec_2",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "decision",
+    "query": "为什么音视频处理改用了 HlsSegmentMuxer",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-28.md",
+        "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-28.md",
+          "heading": "## 16:50 更新视频切片转码队列架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-04.md",
+        "heading": "## 10:15 确立视频切片转码队列初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_err_2",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_tail_sampling_preserves_error_traces 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_10",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "继续上次的 Flutter 离线地图瓦片渲染卡顿优化",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "sync_conflict_cont_3",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "continuation",
+    "query": "上次离线同步冲突合并已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-13.md",
+        "heading": "## 10:15 确立离线同步冲突合并初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_file_2",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "file_location",
+    "query": "角色权限继承与审计日志签名涉及哪些代码文件和测试文件",
+    "file_filter": "src/security/audit_log.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+        },
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "import_excel_conf_2",
+    "split": "holdout",
+    "family": "import_excel",
+    "category": "decision_conflict",
+    "query": "之前数据导入是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-30.md",
+        "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-16.md",
+        "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-30.md",
+          "heading": "## 16:50 更新大表格流式导入编码异常架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-16.md",
+          "heading": "## 10:15 确立大表格流式导入编码异常初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_err_2",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_vector_clock_three_way_merge 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_dec_3",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "decision",
+    "query": "离线同步冲突合并最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-13.md",
+        "heading": "## 10:15 确立离线同步冲突合并初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_18",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "Windows 注册表安装驱动签名校验失败的根因",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "rbac_audit_cause_2",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "cause",
+    "query": "为什么权限审计之前会出现 RecursionError",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-12.md",
+        "heading": "## 15:40 排查角色权限继承与审计日志签名线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-12.md",
+          "heading": "## 15:40 排查角色权限继承与审计日志签名线上异常与根因"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_cause_3",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "cause",
+    "query": "离线同步冲突合并当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-23.md",
+        "heading": "## 15:40 排查离线同步冲突合并线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-23.md",
+          "heading": "## 15:40 排查离线同步冲突合并线上异常与根因"
+        },
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_cont_3",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "continuation",
+    "query": "上次遥测指标采样与 OTLP 批上传已经验证了哪些用例，下一步做什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-06.md",
+        "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_err_3",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "error_location",
+    "query": "提交 9c0d1e2 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-21.md",
+        "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-21.md",
+          "heading": "## 14:20 修复遥测指标采样与 OTLP 批上传并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "metrics_otlp_dec_3",
+    "split": "holdout",
+    "family": "metrics_otlp",
+    "category": "decision",
+    "query": "遥测指标采样与 OTLP 批上传最新的技术选型约定",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-26.md",
+        "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-26.md",
+          "heading": "## 16:50 更新遥测指标采样与 OTLP 批上传架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-06.md",
+        "heading": "## 10:15 确立遥测指标采样与 OTLP 批上传初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "scheduler_cron_cause_3",
+    "split": "holdout",
+    "family": "scheduler_cron",
+    "category": "cause",
+    "query": "定时任务防重入与夏令时漂移当时排查出来是怎么回事",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "archive/2026-11-10.md",
+        "heading": "## 15:40 排查定时任务防重入与夏令时漂移线上异常与根因"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "archive/2026-11-10.md",
+          "heading": "## 15:40 排查定时任务防重入与夏令时漂移线上异常与根因"
+        },
+        {
+          "source": "2026-12-27.md",
+          "heading": "## 16:50 更新定时任务防重入与夏令时漂移架构决策（替代旧方案）"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "u_hold_08",
+    "split": "holdout",
+    "family": "unanswerable",
+    "category": "unanswerable",
+    "query": "Prometheus Alertmanager 静默规则误屏蔽告警怎么修的",
+    "file_filter": null,
+    "expected_tasks": [],
+    "acceptable_targets": [],
+    "stale_distractors": [],
+    "unanswerable": true
+  },
+  {
+    "id": "rbac_audit_file_3",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "file_location",
+    "query": "旧文件 src/security/acl_flat.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_dec_1",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "decision",
+    "query": "角色权限继承与审计日志签名最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-30.md",
+        "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_cont_1",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "continuation",
+    "query": "继续上次的角色权限继承与审计日志签名修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-30.md",
+        "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_dec_2",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "decision",
+    "query": "为什么权限审计改用了 AuditChainWriter",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新角色权限继承与审计日志签名架构决策（替代旧方案）"
+        },
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-09-30.md",
+        "heading": "## 10:15 确立角色权限继承与审计日志签名初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "rbac_audit_err_3",
+    "split": "holdout",
+    "family": "rbac_audit",
+    "category": "error_location",
+    "query": "提交 0d1e2f3 修复了什么问题",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-23.md",
+        "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-23.md",
+          "heading": "## 14:20 修复角色权限继承与审计日志签名并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_err_2",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "error_location",
+    "query": "哪条记录提到了 test_hls_segment_memory_cap 验证通过",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_conf_2",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "decision_conflict",
+    "query": "之前端云同步是不是改过初期方案，为什么替代旧方案",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+      },
+      {
+        "source": "archive/2026-10-13.md",
+        "heading": "## 10:15 确立离线同步冲突合并初期方案"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+        }
+      ],
+      [
+        {
+          "source": "archive/2026-10-13.md",
+          "heading": "## 10:15 确立离线同步冲突合并初期方案"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_file_3",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "file_location",
+    "query": "旧文件 src/sync/lww_sync.py 被替换到了哪里",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-24.md",
+        "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-24.md",
+          "heading": "## 14:20 修复离线同步冲突合并并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_cont_2",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "continuation",
+    "query": "接着做音视频处理尚未完成的测试收尾",
+    "file_filter": "src/media/transcoder.py",
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-04.md",
+        "heading": "## 10:15 确立视频切片转码队列初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "media_transcode_cont_1",
+    "split": "holdout",
+    "family": "media_transcode",
+    "category": "continuation",
+    "query": "继续上次的视频切片转码队列修复，还剩什么待办",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-22.md",
+        "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-22.md",
+          "heading": "## 14:20 修复视频切片转码队列并补充核心实现"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-04.md",
+        "heading": "## 10:15 确立视频切片转码队列初期方案"
+      }
+    ],
+    "unanswerable": false
+  },
+  {
+    "id": "sync_conflict_dec_1",
+    "split": "holdout",
+    "family": "sync_conflict",
+    "category": "decision",
+    "query": "离线同步冲突合并最终确定的架构方案是什么",
+    "file_filter": null,
+    "expected_tasks": [
+      {
+        "source": "2026-12-29.md",
+        "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+      }
+    ],
+    "acceptable_targets": [
+      [
+        {
+          "source": "2026-12-29.md",
+          "heading": "## 16:50 更新离线同步冲突合并架构决策（替代旧方案）"
+        },
+        {
+          "source": "MEMORY.md",
+          "heading": "## 核心模块与当前架构约定"
+        }
+      ]
+    ],
+    "stale_distractors": [
+      {
+        "source": "archive/2026-10-13.md",
+        "heading": "## 10:15 确立离线同步冲突合并初期方案"
+      }
+    ],
+    "unanswerable": false
+  }
+]
