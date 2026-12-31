@@ -119,6 +119,18 @@ class ReleaseFixTests(unittest.TestCase):
         self.assertEqual(self.db.read_bytes(), before)
         self.assertEqual(json.loads(self.p.doctor(as_json=True))["git"]["status"], "runtime_exposed")
 
+    def test_ambiguous_suppression_stays_hidden(self):
+        self.p.govern("suppress", target_id=A, reason="test", apply=True)
+        archive = self.p.memory / "archive"
+        archive.mkdir()
+        (archive / "copy.md").write_bytes(task(A, "alphafoo", "duplicate").encode())
+        for indexed in (True, False):
+            payload = json.loads(self.p.explain("alphafoo", use_index=indexed, as_json=True))
+            self.assertFalse(payload["results"])
+            self.assertIn({"task_id": A, "reason": "ambiguous_task_id"}, payload["filtered_out"])
+            history = json.loads(self.p.recall("alphafoo", use_index=indexed, include_history=True, as_json=True))
+            self.assertEqual(history["results"][0]["governance"]["status"], "ambiguous")
+
     def test_damaged_fence_blocks_append(self):
         before = b"## old\n~~~python\nprint(1)\n"
         self.log.write_bytes(before)

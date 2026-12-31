@@ -863,6 +863,7 @@ def recall_tasks(
         if gov_mod is not None else None
     )
     gov_tasks = gov_state["tasks"] if gov_state else {}
+    ambiguous = set(gov_state["ambiguous_ids"]) if gov_state else set()
 
     open_todos_lookup = _build_open_todo_lookup(project, hooks_mod, today=today)
 
@@ -882,7 +883,8 @@ def recall_tasks(
         task_todos = _task_open_todos(hooks_mod, task, open_todos_lookup)
         doc_tuple = (task, clues, tf, title_tf, full_text.casefold(), title_text.casefold(), task_todos)
         docs.append(doc_tuple)
-        docs_by_id[task["task_id"]] = doc_tuple
+        if task["task_id"] not in ambiguous:
+            docs_by_id[task["task_id"]] = doc_tuple
 
     total_docs = max(len(docs), total_corpus_docs)
     # Query terms & IDF weights
@@ -923,6 +925,9 @@ def recall_tasks(
 
     for task, clues, tf, title_tf, full_low, title_low, task_todos in docs:
         tid = task["task_id"]
+        if tid in ambiguous and not include_history:
+            _record_filtered(task, "ambiguous_task_id")
+            continue
         gov_st = gov_tasks.get(tid)
         gov_status = gov_st["status"] if gov_st else "active"
         exp_files = clues["explicit"]["files"]
@@ -1228,7 +1233,7 @@ def recall_tasks(
         added_refs = []
         for task, clues, tf, _, full_low, _, task_todos in docs:
             tid = task["task_id"]
-            if tid in anchor_ids:
+            if tid in anchor_ids or (tid in ambiguous and not include_history):
                 continue
             gov_st = gov_tasks.get(tid)
             if not include_history and gov_st and (
@@ -1292,7 +1297,7 @@ def recall_tasks(
     deduped = []
     seen_ids: set[str] = set()
     for score, date_ord, task, clues, task_todos in scored_candidates:
-        if task["task_id"] in seen_ids:
+        if task["task_id"] in seen_ids and task["task_id"] not in ambiguous:
             _record_filtered(task, "deduplicated")
             continue
         if len(deduped) > 0 and score < min_rel:
@@ -1330,6 +1335,8 @@ def recall_tasks(
             "verification": _extract_verification_lines(task["body_lines"]),
             "governance": _public_governance_record(gov_tasks.get(tid), tid),
         }
+        if tid in ambiguous:
+            entry["governance"]["status"] = "ambiguous"
         if include_explain:
             ex = explain_by_id.get(tid, {})
             entry["matched_fields"] = ex.get("matched_fields", [])
@@ -1379,6 +1386,7 @@ def format_recall_text(hooks_mod, payload: dict, query: str, *, include_history=
     blocks = []
     used = 0
     status_badges = {
+        "ambiguous": "[标识歧义] ",
         "superseded": "[已替代] ",
         "invalidated": "[已失效] ",
         "needs_review": "[待核实] ",
