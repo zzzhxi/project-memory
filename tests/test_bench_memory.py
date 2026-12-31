@@ -480,6 +480,29 @@ class BenchMemoryTests(unittest.TestCase):
             self.assertEqual(result["cold_build_ms"] is not None, indexed)
             self.assertEqual(result["dual_path_mismatches"], 0)
 
+    def test_eval_recall_resolves_noncanonical_temp_path(self):
+        import runpy
+        import shutil
+        from contextlib import contextmanager
+
+        evaluate = runpy.run_path(str(BENCH_SCRIPT.with_name("eval_recall.py")))["evaluate_split"]
+        fixtures = self.tmp / "fixtures_noncanon"
+        shutil.copytree(REPO / "benchmarks/fixtures/recall", fixtures)
+        path = fixtures / "dev.json"
+        path.write_text(json.dumps(json.loads(path.read_bytes())[:1]), encoding="utf-8")
+        noncanon_parent = self.tmp / "sub" / ".." / "actual_tmp"
+        (self.tmp / "sub").mkdir(exist_ok=True)
+        (self.tmp / "actual_tmp").mkdir(exist_ok=True)
+
+        @contextmanager
+        def fake_tempdir(*args, **kwargs):
+            yield str(noncanon_parent)
+
+        with patch("tempfile.TemporaryDirectory", side_effect=fake_tempdir):
+            result = evaluate(fixtures, "dev", use_index=True, script=CANDIDATE_SCRIPT)
+        self.assertEqual(result["dual_path_mismatches"], 0)
+        self.assertIsNotNone(result["index_bytes"])
+
 
 if __name__ == "__main__":
     unittest.main()

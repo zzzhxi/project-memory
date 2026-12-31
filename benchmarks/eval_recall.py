@@ -92,7 +92,7 @@ def evaluate_split(
     questions = json.loads((fixtures_dir / f"{split}.json").read_text(encoding="utf-8"))
 
     with tempfile.TemporaryDirectory(prefix=f"pm_eval_{split}_") as tmp:
-        ws = Path(tmp) / "workspace"
+        ws = Path(tmp).resolve() / "workspace"
         mem = ws / ".workbuddy" / "memory"
         shutil.copytree(fixtures_dir / "memory", mem)
         project = hooks.ProjectMemory(ws)
@@ -115,11 +115,26 @@ def evaluate_split(
         dual_path_mismatches = 0
         l1_chars = []
         l2_chars = []
+        l1_tokens_o200k = []
+        l1_tokens_cl100k = []
+        l2_tokens_o200k = []
+        l2_tokens_cl100k = []
         failures = []
+
+        try:
+            import tiktoken as _tiktoken
+            _enc_o200k = _tiktoken.get_encoding("o200k_base")
+            _enc_cl100k = _tiktoken.get_encoding("cl100k_base")
+            _tiktoken_ver = getattr(_tiktoken, "__version__", "unknown")
+        except Exception:
+            _enc_o200k = _enc_cl100k = None
+            _tiktoken_ver = None
 
         # Measure L0 SessionStart overhead once
         ss_text = project.session_policy("eval-session")
         l0_chars = len(ss_text)
+        l0_tokens_o200k = len(_enc_o200k.encode(ss_text)) if _enc_o200k else None
+        l0_tokens_cl100k = len(_enc_cl100k.encode(ss_text)) if _enc_cl100k else None
 
         samples = []
         for q in questions:
@@ -140,6 +155,9 @@ def evaluate_split(
                 "results": len(results), "chars": len(l1_text),
             })
             l1_chars.append(len(l1_text))
+            if _enc_o200k:
+                l1_tokens_o200k.append(len(_enc_o200k.encode(l1_text)))
+                l1_tokens_cl100k.append(len(_enc_cl100k.encode(l1_text)))
 
             if verify_dual_path:
                 other = recall_mod.recall_tasks(
@@ -161,7 +179,11 @@ def evaluate_split(
                         exp = recall_mod.expand_task(project, hooks, r["task_id"], today=ref_date)
                         if exp["source"] == r["source"] and exp["start_line"] == r["start_line"]:
                             sources_verified += 1
-                        l2_chars.append(len(recall_mod.format_expand_text(hooks, exp)))
+                        l2_text = recall_mod.format_expand_text(hooks, exp)
+                        l2_chars.append(len(l2_text))
+                        if _enc_o200k:
+                            l2_tokens_o200k.append(len(_enc_o200k.encode(l2_text)))
+                            l2_tokens_cl100k.append(len(_enc_cl100k.encode(l2_text)))
                     except Exception:
                         pass
 
@@ -244,7 +266,31 @@ def evaluate_split(
                 "l1_recall_avg": round(sum(l1_chars) / len(l1_chars), 1) if l1_chars else 0,
                 "l2_expand_max": max(l2_chars) if l2_chars else 0,
                 "l2_expand_avg": round(sum(l2_chars) / len(l2_chars), 1) if l2_chars else 0,
-                "token_counter": "unverified (no model tokenizer installed; character counts reported only)",
+                "token_counter": (
+                    f"tiktoken {_tiktoken_ver} (o200k_base, cl100k_base)"
+                    if _enc_o200k
+                    else "unverified (no model tokenizer installed; character counts reported only)"
+                ),
+                **(
+                    {
+                        "tokens_o200k_base": {
+                            "l0_session_start": l0_tokens_o200k,
+                            "l1_recall_max": max(l1_tokens_o200k) if l1_tokens_o200k else 0,
+                            "l1_recall_avg": round(sum(l1_tokens_o200k) / len(l1_tokens_o200k), 1) if l1_tokens_o200k else 0,
+                            "l2_expand_max": max(l2_tokens_o200k) if l2_tokens_o200k else 0,
+                            "l2_expand_avg": round(sum(l2_tokens_o200k) / len(l2_tokens_o200k), 1) if l2_tokens_o200k else 0,
+                        },
+                        "tokens_cl100k_base": {
+                            "l0_session_start": l0_tokens_cl100k,
+                            "l1_recall_max": max(l1_tokens_cl100k) if l1_tokens_cl100k else 0,
+                            "l1_recall_avg": round(sum(l1_tokens_cl100k) / len(l1_tokens_cl100k), 1) if l1_tokens_cl100k else 0,
+                            "l2_expand_max": max(l2_tokens_cl100k) if l2_tokens_cl100k else 0,
+                            "l2_expand_avg": round(sum(l2_tokens_cl100k) / len(l2_tokens_cl100k), 1) if l2_tokens_cl100k else 0,
+                        },
+                    }
+                    if _enc_o200k
+                    else {}
+                ),
             },
             "failure_count": len(failures),
             "sample_failures": failures[:15],
