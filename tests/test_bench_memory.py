@@ -400,6 +400,23 @@ class BenchMemoryTests(unittest.TestCase):
         self.assertEqual(len(group["cli_search"]["unique"]["candidate"]["samples_ms"]), 2)
         self.assertIn("speedup", proc.stdout.lower())
 
+    def test_incremental_miss_echoing_query_is_a_failure(self):
+        bench = self._import_bench()
+        module = bench.load_project_memory_module(CANDIDATE_SCRIPT)
+        search = module.ProjectMemory.search
+
+        def miss(project, terms):
+            if terms[0].startswith("PMKEY_INC_"):
+                return "未在项目记忆和归档中找到：" + terms[0]
+            return search(project, terms)
+
+        with patch.object(bench, "load_project_memory_module", return_value=module), \
+                patch.object(module.ProjectMemory, "search", miss):
+            report = bench.run_search_benchmark(None, CANDIDATE_SCRIPT, sizes=[120], warmup=0, runs=1, cli_runs=0)
+        group = report["search_groups"][0]
+        self.assertFalse(group["passed"])
+        self.assertEqual(group["mismatches"][0]["query_type"], "incremental")
+
     def test_search_rejects_incorrect_cli_output_even_on_success(self):
         bench = self._import_bench()
         with patch.object(bench, "_run_search_cli_once", return_value=(1.0, None, "wrong")) as cli:
@@ -408,6 +425,7 @@ class BenchMemoryTests(unittest.TestCase):
             )
         group = report["search_groups"][0]
         self.assertEqual(cli.call_count, 6)
+        self.assertEqual(len({call.args[1] for call in cli.call_args_list}), 2)
         self.assertFalse(group["passed"])
         self.assertIsNone(group["cli_search"]["unique"]["speedup_p50"])
         self.assertIsNone(group["hot_search"]["unique"]["speedup_p50"])

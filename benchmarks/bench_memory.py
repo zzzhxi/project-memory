@@ -7,6 +7,7 @@ import importlib.util
 import json
 import math
 import os
+import shutil
 import platform
 import random
 import sqlite3
@@ -1183,6 +1184,11 @@ def run_search_benchmark(
                 ws, task_count=size, seed=seed, ref_date=ref_date, num_days=memory_days
             )
             _settle_memory_mtimes(ws)
+            # Separate caches. A baseline with another schema would otherwise
+            # force both versions to rebuild on every alternating hot query.
+            base_ws = tmp_root / f"baseline_{size}"
+            if baseline_mod is not None:
+                shutil.copytree(ws, base_ws)
 
             # Pin date.today() on both loaded modules to ref_date so daily logs match deterministically.
             class _FixedDate(date):
@@ -1198,7 +1204,7 @@ def run_search_benchmark(
 
             try:
                 cand_proj = candidate_mod.ProjectMemory(ws)
-                base_proj = baseline_mod.ProjectMemory(ws) if baseline_mod is not None else None
+                base_proj = baseline_mod.ProjectMemory(base_ws) if baseline_mod is not None else None
 
                 # Measure cold index build
                 t0 = time.perf_counter()
@@ -1291,7 +1297,11 @@ def run_search_benchmark(
                 t0 = time.perf_counter()
                 inc_out = cand_proj.search([f"PMKEY_INC_{seed}_{size}"])
                 incremental_update_ms = round((time.perf_counter() - t0) * 1000.0, 3)
-                if f"PMKEY_INC_{seed}_{size}" not in inc_out:
+                if base_proj is not None:
+                    shutil.copy2(today_log, base_ws / today_log.relative_to(ws))
+                expected_inc = cand_proj.search_direct([f"PMKEY_INC_{seed}_{size}"])
+                if (inc_out != expected_inc or f"### {today_log.name}\n" not in inc_out
+                        or "23:59 增量更新验证" not in inc_out or f"词条 PMKEY_INC_{seed}_{size}" not in inc_out):
                     mismatch_count += 1
                     mismatches.append({"query_type": "incremental", "vs": "expected_hit"})
 
@@ -1301,10 +1311,10 @@ def run_search_benchmark(
                     terms = queries["unique"]
                     expected = direct_outputs["unique"].rstrip("\n")
                     for _ in range(warmup):
-                        for script in (candidate_path, baseline_resolved):
+                        for script, workspace in ((candidate_path, ws), (baseline_resolved, base_ws)):
                             if script is None:
                                 continue
-                            _, fail, out = _run_search_cli_once(script, ws, terms)
+                            _, fail, out = _run_search_cli_once(script, workspace, terms)
                             if fail or out.rstrip("\n") != expected:
                                 mismatch_count += 1
                                 mismatches.append({"query_type": "cli_warmup", "vs": "direct", "failure": fail})
@@ -1316,7 +1326,8 @@ def run_search_benchmark(
                         )
                         for who in order:
                             script = candidate_path if who == "candidate" else baseline_resolved
-                            ms, fail, out = _run_search_cli_once(script, ws, terms)
+                            workspace = ws if who == "candidate" else base_ws
+                            ms, fail, out = _run_search_cli_once(script, workspace, terms)
                             if fail is None and out.rstrip("\n") != expected:
                                 fail = {"duration_ms": round(ms, 3), "reason": "OutputMismatch"}
                                 mismatch_count += 1
