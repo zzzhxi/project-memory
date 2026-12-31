@@ -24,15 +24,15 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 桌面端通过 **Customizations → Hooks** 查看。也可以通过 `agy plugin install ./plugins/project-memory` 安装同一个原生插件包，但包根 `plugins/project-memory/hooks.json` 直接调用 `python ./hooks/project_memory.py`，要求全局 `PATH` 中存在可用的 `python` 命令；使用 Conda、虚拟环境或未将 `python` 加入 `PATH` 时，优先使用 `python install.py antigravity`（安装器会把当前 Python 解释器和脚本的绝对路径写入 `~/.gemini/config/hooks.json`）。每个 Antigravity 配置只选一种安装方式。
 
-### 从 0.8.0 或 0.8.1 升级到 0.8.2
+### 从 0.8.1 或 0.8.2 升级到 0.9.0
 
-0.8.2 优化了大仓库扫描性能：引入统一单调时钟截止时间（覆盖 Git 子进程与全部扫描/排序阶段）、非 Git 流式目录遍历、父目录链接校验复用和按目录复用 `scandir` 元数据，消除单次命令内重复打开日志与解析待办/标题，并在回合状态中记录扫描算法版本以安全兼容跨版本在途状态。无需新增依赖或迁移记忆。
+0.9.0 新增可重建的本地 SQLite FTS5（trigram）检索索引（位于 `.workbuddy/.hook-state/index.sqlite3`，同目录伴随模块 `hooks/memory_index.py`），在保持 `search` 输出与原直读完全一致的前提下大幅加速大规模日志检索，并支持增量同步、异常自动回退直读、`reindex` 重建与 `search --no-index` / `PM_DISABLE_INDEX=1` 强制直读。无需新增第三方依赖或迁移现有 Markdown 记忆。
 
 在插件仓库运行 `git pull --ff-only`，再执行对应客户端的安装命令。只用 Codex 时运行 `python install.py codex` 即可。现有 Markdown 记忆无需迁移。两个客户端共用记忆目录，插件程序各自更新。
 
 升级前先处理旧会话尚未写入的草稿。更新后新开本地聊天，旧聊天里保存的命令可能仍指向旧版缓存。请勿把旧稿交给新一轮的 `draft` 命令。
 
-在新聊天中，把开局读取命令中的 `read` 换成 `status`，保留脚本路径和 `--workspace` 参数。首行应显示 `Project Memory 0.8.2`。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
+在新聊天中，把开局读取命令中的 `read` 换成 `status`，保留脚本路径和 `--workspace` 参数。首行应显示 `Project Memory 0.9.0`，同时展示本地检索索引状态。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
 
 ## 工作区行为
 
@@ -47,6 +47,8 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 `read` 依次读取 `MEMORY.md`、实际存在的最近两篇日期日志（从新到旧）、近期截断日志中被省略的任务标题以及再往前至多 3 篇日志的任务标题，并汇总近 30 天内未销项的 `待办：` 记录（每项显示十六进制短 ID，默认 6 位，前缀冲突时自动延长到可区分的长度）。单篇日志预览上限为 1500 字符；存在两篇近期日志时共享 3000 字符总预算且优先保障最新一天：最新一篇先使用较旧一篇未用完的 1500 字符余量，只有当最新一篇完整装入而未发生截断时，其剩余预算才会让给较旧一篇（避免较旧日志反超被截断的最新日志）。近期两篇中任一篇发生截断时，其被省略的任务标题按从新到旧补充到标题索引中，便于再按标题检索。未完成事项超过 8 项时，`read` 会提示将 `read` 换成 `todos` 查看全量未完成事项；存在超过 30 天的日志时，`read` 与 `status` 会按需提示提炼并归档。
 
 回查更早记录时，可用内置 `search` 跨平台检索，无需额外安装 `rg`。检索先按原文顺序查看长期笔记，再依次查看日期日志和归档。日志内任务从新到旧排列，和预览一样按围栏代码块外的 `#`、`##` 划分任务。多个关键词须在同一任务内全部命中，可分布在标题与不同正文行，匹配时忽略大小写。
+
+从 0.9.0 起，当 Python 内置 SQLite 支持 FTS5 与 `trigram` 分词器时，`search` 会在 `.workbuddy/.hook-state/index.sqlite3` 按需建立并增量同步可丢弃的本地检索索引（普通会话开局不建库）；索引不可用、损坏、锁争用或遇到不支持的短词查询时自动回退原文直读，也可使用 `search --no-index` 或环境变量 `PM_DISABLE_INDEX=1` 强制直读，或用 `reindex` 手动重建索引。原文仍以 `.workbuddy/memory/` 下的 Markdown 为唯一权威来源。
 
 结果显示任务标题和命中行，省略纯时间标签。仅标题命中时附首条摘要行。长标题和长正文行优先节选命中词附近的内容。每项最多显示 6 行正文，整个结果最多显示 40 项、4500 字符，超限时附截断提示。
 
@@ -119,6 +121,8 @@ python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" 
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" append --file entry.md
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" append "补充空表导出的示例，并核对列名。" --title "更新导出示例"
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" search 导出 空表 --since 2026-12-01
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" search 导出 空表 --no-index
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" reindex
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" archive
 ```
 

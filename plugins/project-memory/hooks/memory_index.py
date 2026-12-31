@@ -1,0 +1,864 @@
+"""Rebuildable local SQLite FTS5 search index for Project Memory."""
+
+import hashlib
+import io
+import json
+import os
+import time
+from datetime import date
+from pathlib import Path
+from uuid import uuid4
+
+
+SCHEMA_VERSION = 1
+PARSER_VERSION = 1
+INDEX_FILENAME = "index.sqlite3"
+BUSY_TIMEOUT_MS = 200
+RACY_CLEAN_WINDOW_NS = 2_000_000_000
+
+_CAPABILITY_CACHE = None
+
+
+class _SnapshotChanged(Exception):
+    """Raised when a source Markdown file changes while being parsed."""
+
+
+def probe_capabilities(*, use_cache=True):
+    """Detect stdlib sqlite3, FTS5 extension, and trigram tokenizer support."""
+    global _CAPABILITY_CACHE
+    if use_cache and _CAPABILITY_CACHE is not None:
+        return dict(_CAPABILITY_CACHE)
+    try:
+        import sqlite3
+    except ImportError:
+        result = {"available": False, "sqlite_version": None, "reason": "sqlite3 模块不可用"}
+        if use_cache:
+            _CAPABILITY_CACHE = result
+        return dict(result)
+
+    version = sqlite3.sqlite_version
+    try:
+        conn = sqlite3.connect(":memory:")
+    except sqlite3.Error as exc:
+        result = {"available": False, "sqlite_version": version, "reason": f"SQLite 不可用（{type(exc).__name__}）"}
+        if use_cache:
+            _CAPABILITY_CACHE = result
+        return dict(result)
+
+    try:
+        try:
+            conn.execute("CREATE VIRTUAL TABLE _probe_fts USING fts5(content)")
+        except sqlite3.Error:
+            result = {"available": False, "sqlite_version": version, "reason": "SQLite 缺少 FTS5 扩展"}
+            if use_cache:
+                _CAPABILITY_CACHE = result
+            return dict(result)
+        try:
+            conn.execute("CREATE VIRTUAL TABLE _probe_tri USING fts5(content, tokenize='trigram')")
+        except sqlite3.Error:
+            result = {"available": False, "sqlite_version": version, "reason": "FTS5 缺少 trigram 分词器"}
+            if use_cache:
+                _CAPABILITY_CACHE = result
+            return dict(result)
+    finally:
+        conn.close()
+
+    result = {"available": True, "sqlite_version": version, "reason": None}
+    if use_cache:
+        _CAPABILITY_CACHE = result
+    return dict(result)
+
+
+def index_path(project):
+    return project.runtime / INDEX_FILENAME
+
+
+def _open_db(path, *, readonly=False):
+    import sqlite3
+
+    path_str = str(path)
+    if readonly:
+        # Windows extended-length paths (\\?\, \\?\UNC\) produce invalid file://%3F/... URIs
+        # via Path.as_uri(); open directly and enforce PRAGMA query_only = ON instead.
+        if os.name == "nt" and path_str.startswith("\\\\?\\"):
+            conn = sqlite3.connect(path_str, timeout=BUSY_TIMEOUT_MS / 1000.0)
+        else:
+            uri = path.as_uri() + "?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_MS / 1000.0)
+    else:
+        conn = sqlite3.connect(path_str, timeout=BUSY_TIMEOUT_MS / 1000.0)
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        conn.execute("PRAGMA foreign_keys = ON")
+        if readonly:
+            conn.execute("PRAGMA query_only = ON")
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _create_schema(conn):
+    conn.executescript("""
+        CREATE TABLE meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE files (
+            id INTEGER PRIMARY KEY,
+            rel_path TEXT NOT NULL UNIQUE,
+            source_kind TEXT NOT NULL,
+            source_rank INTEGER NOT NULL,
+            sort_key TEXT NOT NULL,
+            file_date TEXT,
+            size INTEGER NOT NULL,
+            mtime_ns INTEGER NOT NULL,
+            content_sha256 TEXT NOT NULL,
+            generation INTEGER NOT NULL
+        );
+        CREATE TABLE sections (
+            id INTEGER PRIMARY KEY,
+            file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+            section_order INTEGER NOT NULL,
+            start_line INTEGER NOT NULL,
+            end_line INTEGER NOT NULL,
+            display_title TEXT NOT NULL,
+            heading_num INTEGER,
+            heading_line TEXT,
+            body_json TEXT NOT NULL,
+            folded_text TEXT NOT NULL,
+            content_sha256 TEXT NOT NULL
+        );
+        CREATE INDEX idx_files_order ON files(source_rank ASC, sort_key DESC);
+        CREATE INDEX idx_sections_file ON sections(file_id, section_order);
+        CREATE VIRTUAL TABLE sections_fts USING fts5(
+            folded_text,
+            content='sections',
+            content_rowid='id',
+            tokenize='trigram'
+        );
+        CREATE TABLE receipts (
+            receipt TEXT NOT NULL,
+            file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+            line_num INTEGER NOT NULL
+        );
+        CREATE INDEX idx_receipts_receipt ON receipts(receipt);
+        CREATE INDEX idx_receipts_file ON receipts(file_id);
+    """)
+
+
+def _collect_live_files(project, today=None):
+    """Enumerate all authoritative Markdown files in memory/ and memory/archive/ reusing scandir stats."""
+    today = today or date.today()
+    live = {}
+    memory_dir = project.memory
+    if not memory_dir.is_dir():
+        return live
+    try:
+        if memory_dir.resolve() != memory_dir:
+            return live
+    except (OSError, RuntimeError):
+        return live
+
+    try:
+        with os.scandir(memory_dir) as scanner:
+            for entry in scanner:
+                name = entry.name
+                if name == "MEMORY.md":
+                    path = Path(entry.path)
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if project._file_is_safe(path, st):
+                        live["MEMORY.md"] = {
+                            "path": path,
+                            "rel_path": "MEMORY.md",
+                            "source_kind": "summary",
+                            "source_rank": 0,
+                            "sort_key": "MEMORY.md",
+                            "file_date": None,
+                            "size": st.st_size,
+                            "mtime_ns": st.st_mtime_ns,
+                        }
+                elif len(name) == 13 and name.endswith(".md"):
+                    try:
+                        log_date = date.fromisoformat(name[:-3])
+                    except ValueError:
+                        continue
+                    if log_date > today:
+                        continue
+                    path = Path(entry.path)
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if project._file_is_safe(path, st):
+                        live[name] = {
+                            "path": path,
+                            "rel_path": name,
+                            "source_kind": "daily",
+                            "source_rank": 1,
+                            "sort_key": name,
+                            "file_date": log_date.isoformat(),
+                            "size": st.st_size,
+                            "mtime_ns": st.st_mtime_ns,
+                        }
+    except OSError:
+        return live
+
+    archive_dir = memory_dir / "archive"
+    if archive_dir.is_dir():
+        try:
+            archive_ok = archive_dir.resolve() == archive_dir
+        except (OSError, RuntimeError):
+            archive_ok = False
+        if archive_ok:
+            try:
+                with os.scandir(archive_dir) as scanner:
+                    for entry in scanner:
+                        name = entry.name
+                        if not name.endswith(".md"):
+                            continue
+                        path = Path(entry.path)
+                        try:
+                            st = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if not project._file_is_safe(path, st):
+                            continue
+                        try:
+                            file_date = date.fromisoformat(name[:-3]).isoformat()
+                        except ValueError:
+                            file_date = None
+                        rel = f"archive/{name}"
+                        live[rel] = {
+                            "path": path,
+                            "rel_path": rel,
+                            "source_kind": "archive",
+                            "source_rank": 2,
+                            "sort_key": name,
+                            "file_date": file_date,
+                            "size": st.st_size,
+                            "mtime_ns": st.st_mtime_ns,
+                        }
+            except OSError:
+                pass
+    return live
+
+
+def _parse_file_for_index(project, hooks_mod, file_info):
+    """Read and parse one Markdown file with before/after stat snapshot verification."""
+    path = file_info["path"]
+    for _ in range(2):
+        st_before = path.stat()
+        raw_bytes = path.read_bytes()
+        st_after = path.stat()
+        if st_before.st_size == st_after.st_size and st_before.st_mtime_ns == st_after.st_mtime_ns:
+            break
+    else:
+        raise _SnapshotChanged(file_info["rel_path"])
+
+    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    # Use universal newlines via StringIO(newline=None) to match scan_lines()'s Path.open().
+    text_stream = io.StringIO(raw_bytes.decode("utf-8-sig", errors="replace"), newline=None)
+
+    sections = []
+    receipts = []
+    current = None
+    for number, (line, kind) in enumerate(hooks_mod.code_aware_lines(text_stream), 1):
+        if kind is None and (rmatch := hooks_mod.RECEIPT_COMMENT.fullmatch(line)):
+            receipts.append((rmatch[1], number))
+            continue
+        heading = hooks_mod.TASK_HEADING.match(line) if kind is None else None
+        if heading:
+            raw_title = hooks_mod.normalize_title(heading.group(1))
+            display_title = "" if hooks_mod.BARE_TIME.fullmatch(raw_title) else raw_title
+            current = (display_title, number, line, [])
+            sections.append(current)
+            continue
+        if current is None:
+            current = ("", None, None, [])
+            sections.append(current)
+        current[3].append((number, line))
+
+    parsed_sections = []
+    for order, (display_title, heading_num, heading_line, body_lines) in enumerate(sections):
+        all_lines = ([heading_line] if heading_line is not None else []) + [line for _, line in body_lines]
+        folded = "\n".join(all_lines).casefold()
+        start_line = heading_num if heading_num is not None else (body_lines[0][0] if body_lines else 1)
+        end_line = body_lines[-1][0] if body_lines else start_line
+        sec_sha = hashlib.sha256(folded.encode("utf-8", "surrogatepass")).hexdigest()
+        body_json = json.dumps(body_lines, ensure_ascii=False, separators=(",", ":"))
+        parsed_sections.append((
+            order,
+            start_line,
+            end_line,
+            display_title,
+            heading_num,
+            heading_line,
+            body_json,
+            folded,
+            sec_sha,
+        ))
+
+    return {
+        "size": st_after.st_size,
+        "mtime_ns": st_after.st_mtime_ns,
+        "content_sha256": content_sha256,
+        "has_null_bytes": b"\x00" in raw_bytes,
+        "sections": parsed_sections,
+        "receipts": receipts,
+    }
+
+
+def _insert_file_data(conn, file_info, parsed, generation, *, reverse_insert=False):
+    cur = conn.execute(
+        """
+        INSERT INTO files (
+            rel_path, source_kind, source_rank, sort_key, file_date,
+            size, mtime_ns, content_sha256, generation
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            file_info["rel_path"],
+            file_info["source_kind"],
+            file_info["source_rank"],
+            file_info["sort_key"],
+            file_info["file_date"],
+            parsed["size"],
+            parsed["mtime_ns"],
+            parsed["content_sha256"],
+            generation,
+        ),
+    )
+    file_id = cur.lastrowid
+    sec_list = list(reversed(parsed["sections"])) if reverse_insert else parsed["sections"]
+    for sec in sec_list:
+        sec_cur = conn.execute(
+            """
+            INSERT INTO sections (
+                file_id, section_order, start_line, end_line, display_title,
+                heading_num, heading_line, body_json, folded_text, content_sha256
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (file_id, *sec),
+        )
+        conn.execute(
+            "INSERT INTO sections_fts (rowid, folded_text) VALUES (?, ?)",
+            (sec_cur.lastrowid, sec[7]),
+        )
+    if parsed["receipts"]:
+        conn.executemany(
+            "INSERT INTO receipts (receipt, file_id, line_num) VALUES (?, ?, ?)",
+            [(receipt, file_id, line_num) for receipt, line_num in parsed["receipts"]],
+        )
+    return len(parsed["sections"])
+
+
+def _delete_file_rows(conn, file_id):
+    # External-content FTS5 requires deleting indexed tokens using the original rowid + text.
+    old_sections = conn.execute(
+        "SELECT id, folded_text FROM sections WHERE file_id = ?",
+        (file_id,),
+    ).fetchall()
+    if old_sections:
+        conn.executemany(
+            "INSERT INTO sections_fts(sections_fts, rowid, folded_text) VALUES('delete', ?, ?)",
+            old_sections,
+        )
+    conn.execute("DELETE FROM receipts WHERE file_id = ?", (file_id,))
+    conn.execute("DELETE FROM sections WHERE file_id = ?", (file_id,))
+    conn.execute("DELETE FROM files WHERE id = ?", (file_id,))
+
+
+def _read_existing_generation(db_path):
+    if not db_path.is_file():
+        return 0
+    try:
+        conn = _open_db(db_path, readonly=True)
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key = 'generation'").fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
+    except Exception:
+        return 0
+
+
+def _cleanup_stale_tmp(runtime_dir):
+    cutoff = time.time() - 3600
+    for tmp in runtime_dir.glob("index-*.tmp*"):
+        try:
+            if tmp.is_file() and not tmp.is_symlink() and tmp.stat().st_mtime < cutoff:
+                tmp.unlink(missing_ok=True)
+        except OSError:
+            continue
+
+
+def rebuild_index(project, hooks_mod, *, today=None):
+    """Build a fresh generation of index.sqlite3 in a staging file and atomically swap."""
+    cap = probe_capabilities()
+    if not cap["available"]:
+        raise RuntimeError(cap["reason"] or "SQLite FTS5 不可用")
+    project.ensure_runtime()
+    db_path = index_path(project)
+    if not hooks_mod.same_resolved_path(project.runtime) or not hooks_mod.same_resolved_path(db_path):
+        raise OSError("Unsafe index path outside runtime directory.")
+    _cleanup_stale_tmp(project.runtime)
+
+    next_generation = _read_existing_generation(db_path) + 1
+    # Capture snapshot timestamp BEFORE enumerating/reading files for sound racy-clean checks.
+    snapshot_start_ns = time.time_ns()
+    live = _collect_live_files(project, today=today)
+    staging = project.runtime / f"index-{uuid4().hex}.tmp"
+    conn = None
+    try:
+        conn = _open_db(staging)
+        conn.execute("PRAGMA journal_mode = DELETE")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        _create_schema(conn)
+
+        # Insert files and sections in exact display order so sections.id is monotonic display order:
+        # MEMORY.md (forward), daily newest->oldest (reverse), archive newest->oldest (reverse).
+        ordered_files = (
+            ([live["MEMORY.md"]] if "MEMORY.md" in live else [])
+            + sorted(
+                (info for info in live.values() if info["source_rank"] == 1),
+                key=lambda info: info["sort_key"],
+                reverse=True,
+            )
+            + sorted(
+                (info for info in live.values() if info["source_rank"] == 2),
+                key=lambda info: info["sort_key"],
+                reverse=True,
+            )
+        )
+
+        total_sections = 0
+        any_null_bytes = False
+        with conn:
+            conn.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                [
+                    ("schema_version", str(SCHEMA_VERSION)),
+                    ("parser_version", str(PARSER_VERSION)),
+                    ("generation", str(next_generation)),
+                    ("ordered_ids", "1"),
+                    ("has_null_bytes", "0"),
+                    ("complete", "0"),
+                ],
+            )
+            for info in ordered_files:
+                try:
+                    parsed = _parse_file_for_index(project, hooks_mod, info)
+                except _SnapshotChanged as exc:
+                    raise RuntimeError(f"日志文件在重建期间持续变化，请稍后重试：{exc}") from exc
+                if parsed["has_null_bytes"]:
+                    any_null_bytes = True
+                total_sections += _insert_file_data(
+                    conn, info, parsed, next_generation, reverse_insert=(info["source_rank"] > 0)
+                )
+
+            file_count = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+            sec_count = conn.execute("SELECT COUNT(*) FROM sections").fetchone()[0]
+            if file_count != len(live) or sec_count != total_sections:
+                raise RuntimeError("Index count verification failed during build.")
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('has_null_bytes', ?)",
+                ("1" if any_null_bytes else "0",),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('indexed_at_ns', ?)",
+                (str(snapshot_start_ns),),
+            )
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('complete', '1')")
+
+        integrity = conn.execute("PRAGMA integrity_check").fetchone()
+        if not integrity or integrity[0] != "ok":
+            raise RuntimeError("SQLite integrity check failed.")
+        conn.close()
+        conn = None
+
+        staging.replace(db_path)
+        return {
+            "files": len(live),
+            "sections": total_sections,
+            "generation": next_generation,
+            "path": str(db_path),
+        }
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        staging.unlink(missing_ok=True)
+
+
+def _load_valid_meta(conn):
+    rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+    if (
+        rows.get("complete") != "1"
+        or rows.get("schema_version") != str(SCHEMA_VERSION)
+        or rows.get("parser_version") != str(PARSER_VERSION)
+    ):
+        return None
+    try:
+        generation = int(rows.get("generation", "0"))
+        indexed_at_ns = int(rows.get("indexed_at_ns", "0"))
+    except ValueError:
+        return None
+    return {
+        "generation": generation,
+        "indexed_at_ns": indexed_at_ns,
+        "ordered_ids": rows.get("ordered_ids") == "1",
+        "has_null_bytes": rows.get("has_null_bytes", "1") == "1",
+    }
+
+
+def _sync_open_connection(conn, project, hooks_mod, live, meta):
+    """Incrementally sync an open validated index connection with live workspace files."""
+    existing_rows = {
+        rel: (fid, size, mtime_ns, sha)
+        for fid, rel, size, mtime_ns, sha in conn.execute(
+            "SELECT id, rel_path, size, mtime_ns, content_sha256 FROM files"
+        ).fetchall()
+    }
+    indexed_at_ns = meta["indexed_at_ns"]
+    now_ns = time.time_ns()
+
+    deleted = [fid for rel, (fid, *_) in existing_rows.items() if rel not in live]
+    added = [rel for rel in live if rel not in existing_rows]
+    modified = []
+
+    for rel, info in live.items():
+        if rel not in existing_rows:
+            continue
+        fid, db_size, db_mtime, db_sha = existing_rows[rel]
+        if info["size"] != db_size or info["mtime_ns"] != db_mtime:
+            modified.append((fid, rel, db_sha, False))
+            continue
+        # Racy-clean and clock-rollback guard: verify content digest when mtime is near/ahead
+        # of index time or system clock has rolled back behind indexed_at_ns.
+        if (
+            abs(indexed_at_ns - info["mtime_ns"]) <= RACY_CLEAN_WINDOW_NS
+            or info["mtime_ns"] > indexed_at_ns
+            or now_ns < indexed_at_ns
+        ):
+            try:
+                digest = hashlib.sha256(info["path"].read_bytes()).hexdigest()
+            except OSError:
+                modified.append((fid, rel, db_sha, True))
+                continue
+            if digest != db_sha:
+                modified.append((fid, rel, db_sha, True))
+
+    if not deleted and not added and not modified:
+        return False
+
+    next_gen = meta["generation"] + 1
+    parsed_added = [(rel, _parse_file_for_index(project, hooks_mod, live[rel])) for rel in sorted(added)]
+    parsed_modified = []
+    for fid, rel, db_sha, force_changed in modified:
+        parsed = _parse_file_for_index(project, hooks_mod, live[rel])
+        if not force_changed and parsed["content_sha256"] == db_sha:
+            parsed_modified.append((fid, rel, parsed, False))
+        else:
+            parsed_modified.append((fid, rel, parsed, True))
+
+    if any(p["has_null_bytes"] for _, p in parsed_added) or any(p["has_null_bytes"] for _, _, p, _ in parsed_modified):
+        meta["has_null_bytes"] = True
+
+    with conn:
+        for fid in deleted:
+            _delete_file_rows(conn, fid)
+        for fid, rel, parsed, content_changed in parsed_modified:
+            if not content_changed:
+                conn.execute(
+                    "UPDATE files SET size = ?, mtime_ns = ?, generation = ? WHERE id = ?",
+                    (parsed["size"], parsed["mtime_ns"], next_gen, fid),
+                )
+            else:
+                _delete_file_rows(conn, fid)
+                _insert_file_data(conn, live[rel], parsed, next_gen)
+        for rel, parsed in parsed_added:
+            _insert_file_data(conn, live[rel], parsed, next_gen)
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('generation', ?)", (str(next_gen),))
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('indexed_at_ns', ?)", (str(now_ns),))
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ordered_ids', '0')")
+        if meta["has_null_bytes"]:
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('has_null_bytes', '1')")
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('complete', '1')")
+    meta["ordered_ids"] = False
+    return True
+
+
+def sync_if_exists(project, hooks_mod, *, today=None):
+    """Best-effort incremental sync after append/archive when an index already exists."""
+    db_path = index_path(project)
+    if not db_path.is_file() or not hooks_mod.same_resolved_path(db_path):
+        return False
+    cap = probe_capabilities()
+    if not cap["available"]:
+        return False
+    live = _collect_live_files(project, today=today)
+    conn = _open_db(db_path)
+    try:
+        meta = _load_valid_meta(conn)
+        if meta is None:
+            conn.close()
+            conn = None
+            rebuild_index(project, hooks_mod, today=today)
+            return True
+        return _sync_open_connection(conn, project, hooks_mod, live, meta)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _trigram_eligible_needles(needles):
+    return [
+        needle for needle in needles
+        if len(needle) >= 3 and "\x00" not in needle and "\n" not in needle and "\r" not in needle
+    ]
+
+
+def search_indexed(project, hooks_mod, terms, since=None):
+    """Execute indexed search with consistency sync, returning None to trigger direct fallback."""
+    cap = probe_capabilities()
+    if not cap["available"]:
+        return None
+    needles = [term.casefold() for term in terms]
+    trigram_terms = _trigram_eligible_needles(needles)
+    if not trigram_terms:
+        return None
+
+    db_path = index_path(project)
+    if not hooks_mod.same_resolved_path(project.runtime) or not hooks_mod.same_resolved_path(db_path):
+        return None
+
+    today = date.today()
+    live = _collect_live_files(project, today=today)
+
+    conn = None
+    try:
+        ordered_ids = True
+        has_null_bytes = False
+        if not db_path.is_file():
+            rebuild_index(project, hooks_mod, today=today)
+            conn = _open_db(db_path, readonly=True)
+            meta = _load_valid_meta(conn)
+            has_null_bytes = True if meta is None else meta["has_null_bytes"]
+        else:
+            conn = _open_db(db_path)
+            meta = _load_valid_meta(conn)
+            if meta is None:
+                conn.close()
+                conn = None
+                rebuild_index(project, hooks_mod, today=today)
+                conn = _open_db(db_path, readonly=True)
+                meta = _load_valid_meta(conn)
+                has_null_bytes = True if meta is None else meta["has_null_bytes"]
+            else:
+                _sync_open_connection(conn, project, hooks_mod, live, meta)
+                ordered_ids = meta["ordered_ids"]
+                has_null_bytes = meta["has_null_bytes"]
+
+        fts_expr = " AND ".join('"' + term.replace('"', '""') + '"' for term in trigram_terms)
+        extra_needles = [needle for needle in needles if needle not in trigram_terms]
+        need_full_instr = has_null_bytes
+        instr_needles = needles if need_full_instr else extra_needles
+        instr_clauses = ["instr(s.folded_text, ?) > 0" for _ in instr_needles]
+
+        if ordered_ids and since is None and not instr_needles:
+            # Fast path: single pure-FTS5 scan with explicit display order (zero false positives when NUL-free).
+            rowids = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT rowid FROM sections_fts WHERE sections_fts MATCH ? ORDER BY rowid ASC",
+                    (fts_expr,),
+                ).fetchall()
+            ]
+            total = len(rowids)
+            if total == 0:
+                return f"未在项目记忆和归档中找到：{' '.join(terms)}"
+            top_ids = rowids[:hooks_mod.SEARCH_LIMIT]
+            placeholders = ",".join("?" for _ in top_ids)
+            rows = conn.execute(
+                f"""
+                SELECT f.rel_path, s.display_title, s.heading_num, s.heading_line, s.body_json
+                FROM sections s
+                JOIN files f ON f.id = s.file_id
+                WHERE s.id IN ({placeholders})
+                ORDER BY s.id ASC
+                """,
+                top_ids,
+            ).fetchall()
+        elif ordered_ids and since is None:
+            instr_sql = " AND ".join(instr_clauses)
+            rowids = [
+                row[0]
+                for row in conn.execute(
+                    f"""
+                    SELECT s.id
+                    FROM sections_fts
+                    JOIN sections s ON s.id = sections_fts.rowid
+                    WHERE sections_fts MATCH ? AND {instr_sql}
+                    ORDER BY s.id ASC
+                    """,
+                    [fts_expr, *instr_needles],
+                ).fetchall()
+            ]
+            total = len(rowids)
+            if total == 0:
+                return f"未在项目记忆和归档中找到：{' '.join(terms)}"
+            top_ids = rowids[:hooks_mod.SEARCH_LIMIT]
+            placeholders = ",".join("?" for _ in top_ids)
+            rows = conn.execute(
+                f"""
+                SELECT f.rel_path, s.display_title, s.heading_num, s.heading_line, s.body_json
+                FROM sections s
+                JOIN files f ON f.id = s.file_id
+                WHERE s.id IN ({placeholders})
+                ORDER BY s.id ASC
+                """,
+                top_ids,
+            ).fetchall()
+        else:
+            where_clauses = ["sections_fts MATCH ?"]
+            params = [fts_expr]
+            if since is not None:
+                where_clauses.append("(f.source_rank = 0 OR f.file_date IS NULL OR f.file_date >= ?)")
+                params.append(since.isoformat())
+            where_clauses.extend(instr_clauses)
+            params.extend(instr_needles)
+            where_sql = " AND ".join(where_clauses)
+
+            matched_meta = conn.execute(
+                f"""
+                SELECT s.id, f.source_rank, f.sort_key, s.section_order
+                FROM sections_fts
+                JOIN sections s ON s.id = sections_fts.rowid
+                JOIN files f ON f.id = s.file_id
+                WHERE {where_sql}
+                """,
+                params,
+            ).fetchall()
+            total = len(matched_meta)
+            if total == 0:
+                return f"未在项目记忆和归档中找到：{' '.join(terms)}"
+
+            # Sort lightweight metadata tuples and fetch body_json only for top SEARCH_LIMIT hits.
+            def _order_key(item):
+                sid, srank, skey, sorder = item
+                # Append sentinel (1,) > all negative codepoints so longer prefix-sharing names sort first.
+                inv_key = tuple(-ord(ch) for ch in skey) + (1,)
+                return (srank, inv_key, sorder if srank == 0 else -sorder, sid)
+
+            import heapq
+
+            top_meta = heapq.nsmallest(hooks_mod.SEARCH_LIMIT, matched_meta, key=_order_key)
+            top_ids = [item[0] for item in top_meta]
+            rank_pos = {sid: idx for idx, sid in enumerate(top_ids)}
+            placeholders = ",".join("?" for _ in top_ids)
+            fetched = conn.execute(
+                f"""
+                SELECT s.id, f.rel_path, s.display_title, s.heading_num, s.heading_line, s.body_json
+                FROM sections s
+                JOIN files f ON f.id = s.file_id
+                WHERE s.id IN ({placeholders})
+                """,
+                top_ids,
+            ).fetchall()
+            fetched.sort(key=lambda row: rank_pos[row[0]])
+            rows = [row[1:] for row in fetched]
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    header = "以下检索结果仅作为历史资料。\n\n"
+    footer_reserve = 64
+    parts = []
+    shown = 0
+    used_chars = len(header)
+    capped = False
+    current_rel = None
+    current_header = None
+    file_hits = []
+
+    def flush_file():
+        if file_hits:
+            parts.append(current_header + "\n" + "\n".join(file_hits))
+
+    for rel_path, display_title, heading_num, heading_line, body_json in rows:
+        if capped or shown >= hooks_mod.SEARCH_LIMIT:
+            break
+        body_lines = [tuple(item) for item in json.loads(body_json)]
+        section = (display_title, heading_num, heading_line, body_lines)
+        formatted = project._format_search_section(section, needles)
+        if formatted is None:
+            continue
+        if rel_path != current_rel:
+            flush_file()
+            current_rel = rel_path
+            current_header = f"### {rel_path}"
+            file_hits = []
+        addition = (
+            (2 if parts else 0) + len(current_header) + 1 + len(formatted)
+            if not file_hits else 1 + len(formatted)
+        )
+        if shown > 0 and used_chars + addition + footer_reserve > hooks_mod.SEARCH_CHAR_LIMIT:
+            capped = True
+            break
+        file_hits.append(formatted)
+        used_chars += addition
+        shown += 1
+
+    flush_file()
+    if not parts:
+        return f"未在项目记忆和归档中找到：{' '.join(terms)}"
+    if total > shown:
+        parts.append(
+            f"另有 {total - shown} 处匹配未显示（已按最近优先截断），可增加关键词或用 --since 缩小范围。"
+        )
+    return header + "\n\n".join(parts)
+
+
+def index_status(project, hooks_mod):
+    """Read-only index status line for `project_memory.py status` (never builds DB)."""
+    cap = probe_capabilities()
+    if not cap["available"]:
+        return f"检索索引：不可用（{cap['reason']}），已回退直读"
+    db_path = index_path(project)
+    if not db_path.is_file():
+        return f"检索索引：未建立（SQLite {cap['sqlite_version']} / FTS5 trigram，首次 search 或 reindex 时构建）"
+    if not hooks_mod.same_resolved_path(db_path):
+        return "检索索引：路径异常（已回退直读）"
+    conn = None
+    try:
+        conn = _open_db(db_path, readonly=True)
+        meta = _load_valid_meta(conn)
+        if meta is None:
+            return "检索索引：需要重建（版本不匹配或未完成，可用 reindex 重建）"
+        files_count = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        sections_count = conn.execute("SELECT COUNT(*) FROM sections").fetchone()[0]
+        size_kb = db_path.stat().st_size / 1024.0
+        return (
+            f"检索索引：已就绪（SQLite {cap['sqlite_version']} / FTS5 trigram，"
+            f"{files_count} 篇文件，{sections_count} 条任务，{size_kb:.1f} KiB）"
+        )
+    except Exception:
+        return "检索索引：已损坏或不可读（可用 reindex 重建，当前自动回退直读）"
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass

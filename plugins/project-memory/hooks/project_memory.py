@@ -86,6 +86,44 @@ def filesystem_root(root):
     return Path("\\\\?\\" + name)
 
 
+_MEMORY_INDEX_CACHE = {}
+
+
+class _ModuleProxy:
+    def __init__(self, namespace):
+        self._ns = namespace
+
+    def __getattr__(self, name):
+        try:
+            return self._ns[name]
+        except KeyError as error:
+            raise AttributeError(name) from error
+
+
+def _self_module():
+    return sys.modules.get(__name__) or _ModuleProxy(globals())
+
+
+def _load_memory_index():
+    target = SCRIPT.with_name("memory_index.py")
+    key = str(target)
+    if key in _MEMORY_INDEX_CACHE:
+        return _MEMORY_INDEX_CACHE[key]
+    if not target.is_file():
+        return None
+    import importlib.util
+
+    name = f"_pm_memory_index_{sha256(key.encode('utf-8')).hexdigest()[:12]}"
+    spec = importlib.util.spec_from_file_location(name, target)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    _MEMORY_INDEX_CACHE[key] = module
+    return module
+
+
 def same_resolved_path(path):
     try:
         return path.resolve() == path
@@ -531,14 +569,48 @@ class ProjectMemory:
                         return True
         return False
 
-    def dated_logs(self, today, directory=None):
-        for path in (directory or self.memory).glob("????-??-??.md"):
+    @staticmethod
+    def _file_is_safe(path, info=None):
+        """Fast check that a direct child file inside a verified directory is a regular non-link file."""
+        if info is None:
             try:
-                log_date = date.fromisoformat(path.stem)
-            except ValueError:
-                continue
-            if log_date <= today and path.is_file() and same_resolved_path(path):
-                yield log_date, path
+                info = os.lstat(path)
+            except OSError:
+                return False
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        if os.name == "nt":
+            attrs = getattr(info, "st_file_attributes", None)
+            if attrs is not None and REPARSE_POINT_FLAG and (attrs & REPARSE_POINT_FLAG) == 0:
+                return True
+            return same_resolved_path(path)
+        return True
+
+    def dated_logs(self, today, directory=None):
+        target = directory or self.memory
+        if not target.is_dir() or not same_resolved_path(target):
+            return
+        try:
+            with os.scandir(target) as scanner:
+                for entry in scanner:
+                    name = entry.name
+                    if len(name) != 13 or not name.endswith(".md"):
+                        continue
+                    try:
+                        log_date = date.fromisoformat(name[:-3])
+                    except ValueError:
+                        continue
+                    if log_date > today:
+                        continue
+                    path = Path(entry.path)
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if self._file_is_safe(path, info):
+                        yield log_date, path
+        except OSError:
+            return
 
     def session_policy(self, session=None):
         policy = SCRIPT.with_name("memory-policy.md").read_text(encoding="utf-8")
@@ -842,17 +914,33 @@ class ProjectMemory:
 
     def archive_files(self, since=None):
         archive = self.memory / "archive"
-        if archive.is_dir() and same_resolved_path(archive):
-            for path in sorted(archive.glob("*.md"), reverse=True):
-                if not path.is_file() or not same_resolved_path(path):
-                    continue
-                if since is not None:
+        if not archive.is_dir() or not same_resolved_path(archive):
+            return
+        matched = []
+        try:
+            with os.scandir(archive) as scanner:
+                for entry in scanner:
+                    name = entry.name
+                    if not name.endswith(".md"):
+                        continue
+                    path = Path(entry.path)
                     try:
-                        if date.fromisoformat(path.stem) < since:
-                            continue
-                    except ValueError:
-                        pass
-                yield path
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if not self._file_is_safe(path, info):
+                        continue
+                    if since is not None:
+                        try:
+                            if date.fromisoformat(name[:-3]) < since:
+                                continue
+                        except ValueError:
+                            pass
+                    matched.append((name, path))
+        except OSError:
+            return
+        for _, path in sorted(matched, key=lambda item: item[0], reverse=True):
+            yield path
 
     def journal_files(self, today, since=None):
         yield from (
@@ -937,7 +1025,7 @@ class ProjectMemory:
             out.append(f"- …（本节另有 {extra_lines} 行匹配）")
         return "\n".join(out) if out else None
 
-    def search(self, terms, since=None):
+    def search_direct(self, terms, since=None):
         needles = [term.casefold() for term in terms]
         header = "以下检索结果仅作为历史资料。\n\n"
         footer_reserve = 64
@@ -982,6 +1070,34 @@ class ProjectMemory:
             )
         return header + "\n\n".join(parts)
 
+    def search(self, terms, since=None, *, use_index=None):
+        if use_index is None:
+            use_index = os.environ.get("PM_DISABLE_INDEX") != "1"
+        if use_index:
+            try:
+                idx = _load_memory_index()
+                if idx is not None:
+                    result = idx.search_indexed(self, _self_module(), terms, since=since)
+                    if result is not None:
+                        return result
+            except Exception:
+                pass
+        return self.search_direct(terms, since=since)
+
+    def reindex(self):
+        idx = _load_memory_index()
+        if idx is None:
+            raise RuntimeError("检索索引模块 memory_index.py 缺失。")
+        return idx.rebuild_index(self, _self_module())
+
+    def _sync_index_best_effort(self):
+        try:
+            idx = _load_memory_index()
+            if idx is not None:
+                idx.sync_if_exists(self, _self_module())
+        except Exception:
+            return
+
     def archive(self, before):
         moved, skipped, archived_open = [], [], []
         if not self.memory.is_dir():
@@ -1006,6 +1122,8 @@ class ProjectMemory:
                 moved_dates.add(log_date)
             if moved_dates:
                 archived_open = [item for item in all_open if item[1] in moved_dates]
+        if moved:
+            self._sync_index_best_effort()
         return moved, skipped, archived_open
 
     def git_status(self):
@@ -1106,6 +1224,12 @@ class ProjectMemory:
             else "最近带回执的记录：未发现（近 5 篇日志均无，可检查 Hook 是否已信任或启用）"
         )
         lines.append(f"未完成事项：{len(open_list)} 项")
+        try:
+            idx = _load_memory_index()
+            if idx is not None:
+                lines.append(idx.index_status(self, _self_module()))
+        except Exception:
+            lines.append("检索索引：状态检测失败（已回退直读）")
         lines.append(self.git_status())
         return "\n".join(lines)
 
@@ -1471,7 +1595,8 @@ class ProjectMemory:
                 separator = "\n\n" if file.tell() else ""
                 entry = f"{separator}{text}{marker}"
                 file.write(entry.encode("utf-8"))
-            return log, True
+        self._sync_index_best_effort()
+        return log, True
 
     def state_path(self, session_id):
         key = sha256(session_id.encode()).hexdigest()
@@ -1848,7 +1973,8 @@ USAGE = (
     '       project_memory.py append "Markdown" [receipt] [--title task] [--workspace path]\n'
     "       project_memory.py append --file entry.md [receipt] [--title task] [--workspace path]\n"
     "       project_memory.py append --stdin [receipt] [--title task] [--workspace path]\n"
-    "       project_memory.py search keyword... [--since YYYY-MM-DD] [--workspace path]\n"
+    "       project_memory.py search keyword... [--since YYYY-MM-DD] [--no-index] [--workspace path]\n"
+    "       project_memory.py reindex [--workspace path]\n"
     "       project_memory.py archive [--before YYYY-MM-DD] [--workspace path]\n"
     "       project_memory.py status [--workspace path]"
 )
@@ -1859,7 +1985,7 @@ def parse_args(action, argv):
 
     if action == "append":
         return parse_append_args(argv)
-    if action not in ("read", "draft", "todos", "search", "archive", "status"):
+    if action not in ("read", "draft", "todos", "search", "reindex", "archive", "status"):
         raise SystemExit(USAGE)
     parser = argparse.ArgumentParser(prog=f"project_memory.py {action}")
     parser.add_argument("--workspace", type=Path)
@@ -1868,8 +1994,11 @@ def parse_args(action, argv):
         parser.add_argument("receipt", nargs="?", help="Explicit Stop receipt.")
     if action == "search":
         parser.add_argument("--since", type=date.fromisoformat, help="Only include logs on or after this day.")
+        parser.add_argument("--no-index", action="store_true", help="Bypass the SQLite index and scan Markdown directly.")
         parser.add_argument("terms", nargs="+")
-        known_options, positionals = split_known_options(parser, argv, valued=("--workspace", "--since"))
+        known_options, positionals = split_known_options(
+            parser, argv, valued=("--workspace", "--since"), flags=("--no-index",),
+        )
         return parser.parse_args([*known_options, "--", *positionals])
     if action == "archive":
         parser.add_argument("--before", type=date.fromisoformat, help="Archive logs dated before this day.")
@@ -2039,7 +2168,13 @@ def main():
     elif action == "todos":
         print(project.todos())
     elif action == "search":
-        print(project.search(args.terms, args.since))
+        print(project.search(args.terms, args.since, use_index=False if args.no_index else None))
+    elif action == "reindex":
+        try:
+            info = project.reindex()
+        except (OSError, RuntimeError) as error:
+            raise SystemExit(f"重建检索索引失败：{error}") from error
+        print(f"检索索引已重建：{info['files']} 篇文件，{info['sections']} 条任务（第 {info['generation']} 代）。")
     elif action == "archive":
         run_archive(project, args.before)
     else:
