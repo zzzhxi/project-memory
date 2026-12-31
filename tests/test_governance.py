@@ -476,7 +476,7 @@ class ProjectMemoryGovernanceTests(unittest.TestCase):
             encoding="utf-8",
             check=True,
         ).stdout
-        self.assertIn("Project Memory 0.9.2", out)
+        self.assertIn("Project Memory 0.9.3", out)
 
     def test_g3_g5_additional_edge_cases_supersede_derived_id_stale_and_missing_fts5(self):
         today = date.today()

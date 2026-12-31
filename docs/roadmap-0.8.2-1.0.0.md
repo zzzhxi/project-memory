@@ -280,6 +280,13 @@ python -B -m unittest discover -s tests -p "test_governance.py" -v
 
 **回退**　停用新状态写入，保留原文和已记录的更正事件。若旧版无法遵守停止召回要求，先暂停该工作区的自动记忆，说明影响并按用户意愿处理。已确认的永久删除不从旧副本自动恢复。
 
+### 0.9.3 修复与复审
+
+- 清除预览与执行共用任务解析和字节行范围。核验路径、文件身份、内容及其他任务标识，串行化草稿消费、追加与索引发布。中断时保留可续执行的清单，禁止下一次清除覆盖未完成事务。
+- 修复基线事件覆盖恢复、冲突关系残留、同来源重复转换、隐含治理写入和大语料的候选截断。只读诊断避免创建 WAL 附件，过滤原因不输出无关标题和停用依据。
+- 回归入口为 `tests/test_governance_safety.py`、`tests/test_governance.py` 及 `tests/test_hooks.py`。macOS 隐私测试使用独立诊断标记，允许合法的 `/private/var/` 工作区路径。
+- Windows Python 3.13 全量 159/159、Python 3.11 专项 24/24 通过。冻结集 dev 与 holdout 的 Recall@5 分别为 98.15% 和 99.07%，索引与直读均无差异。
+
 <a id="v100"></a>
 
 ## 7. 1.0.0 对照实验与发布验收
@@ -293,7 +300,7 @@ python -B -m unittest discover -s tests -p "test_governance.py" -v
 
 ### 7.2 三平台与双客户端
 
-- [ ] **V5 CI 回归**。沿用 [tests.yml](../.github/workflows/tests.yml) 的 Windows、macOS、Ubuntu 与 Python 3.10、3.13 六种组合。确认新增测试模块均被 discover 收集。链接权限和 SQLite 能力不足的场景在具备条件的环境补跑，记录实际跳过原因。
+- [ ] **V5 CI 回归**。沿用 [tests.yml](../.github/workflows/tests.yml) 的 Windows、macOS、Ubuntu 与 Python 3.10、3.11、3.13 九种组合。确认新增测试模块均被 discover 收集。链接权限和 SQLite 能力不足的场景在具备条件的环境补跑，记录实际跳过原因。
 - [ ] **V6 包与升级**。分别验证全新安装、0.8.0/0.8.1 升级、重装、禁用和卸载。覆盖自定义 `CODEX_HOME`、带空格及中文路径、Antigravity 已有 Hook 组和禁用状态。全局组与原生插件使用不同测试配置，避免重复注册。
 - [ ] **V7 真实会话**。在可用的真实客户端完成下表，记录宿主版本、操作系统、安装路径类型和验证结果。不可用的平台或宿主标明未验收。模拟 JSON 事件与客户端实测分开记录。
 - [ ] **V8 发布说明**。写明兼容性、性能环境、已知差距、索引重建、回退步骤及治理限制。按下一节清单核对交付物，发布前逐项关闭阻断问题。

@@ -2256,20 +2256,21 @@ class ProjectMemoryHooks(unittest.TestCase):
             self.assertTrue(symlink_target.exists())
 
     def test_actionable_hints_concise_policy_and_matching_release_manifests(self):
-        # Manifests match 0.9.2 and match plugin_version().
+        # Manifests match 0.9.3 and match plugin_version().
         codex_manifest = json.loads((PACKAGE / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
         ag_manifest = json.loads((PACKAGE / ".antigravity-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(codex_manifest["version"], "0.9.2")
-        self.assertEqual(ag_manifest["version"], "0.9.2")
-        self.assertEqual(hooks.plugin_version(), "0.9.2")
+        self.assertEqual(codex_manifest["version"], "0.9.3")
+        self.assertEqual(ag_manifest["version"], "0.9.3")
+        self.assertEqual(hooks.plugin_version(), "0.9.3")
 
-        # memory-policy.md stays concise and encodes core 0.9.2 rules.
+        # memory-policy.md stays concise and encodes core 0.9.3 rules.
         policy = (PACKAGE / "hooks" / "memory-policy.md").read_text(encoding="utf-8").strip()
         self.assertLessEqual(len(policy), 300)
         for phrase in (
             "todos",
             "search",
             "严禁直接编辑日期日志",
+            "清除须授权并预览",
             "append --help",
             "MEMORY.md",
             "不主动暂存",
@@ -2298,7 +2299,7 @@ class ProjectMemoryHooks(unittest.TestCase):
             [sys.executable, str(SCRIPT), "status", "--workspace", str(self.workspace)],
             cwd=self.child, capture_output=True, encoding="utf-8", check=True,
         ).stdout
-        self.assertIn("Project Memory 0.9.2", status_out)
+        self.assertIn("Project Memory 0.9.3", status_out)
         self.assertIn("仅在本机保留时请在根 .gitignore 手动加入 `.workbuddy/memory/`", status_out)
         self.assertFalse((self.workspace / ".gitignore").exists())
 
