@@ -15,8 +15,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
       - run: python -m compileall -q plugins/project-memory/hooks tests install.py
+      - run: python benchmarks/prepare_release.py "${{ runner.temp }}/pm-snapshots"
       - run: python -m unittest discover -s tests -v
+        env:
+          PM_REQUIRE_BASELINE: "1"
+          PM_BASELINE: ${{ runner.temp }}/pm-snapshots/0.8.1/hooks/project_memory.py

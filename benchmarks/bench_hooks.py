@@ -51,8 +51,7 @@ def measure_turn(script, workspace, host, turn):
             break
 
 
-def benchmark(root, size=1000, warmup=5, runs=30):
-    versions = ("0.9.3", "1.0.0")
+def benchmark(root, size=1000, warmup=5, runs=30, versions=("0.9.3", "1.0.0")):
     report = {"environment": collect_environment(), "size": size, "warmup": warmup, "runs": runs,
               "passed": True, "hosts": {}}
     with tempfile.TemporaryDirectory(prefix="pm_hooks_") as temp:
@@ -82,11 +81,13 @@ if __name__ == "__main__":
     parser.add_argument("snapshots", type=Path, help="Directory produced by prepare_release.py.")
     args = parser.parse_args()
     root = args.snapshots.resolve()
-    versions = json.loads((root / "versions.json").read_bytes())["versions"]
-    for version in ("0.9.3", "1.0.0"):
+    manifest = json.loads((root / "versions.json").read_bytes())
+    versions = manifest["versions"]
+    pair = ("1.0.0", manifest["candidate"]) if "candidate" in manifest else ("0.9.3", "1.0.0")
+    for version in pair:
         for name, expected in versions[version]["files"].items():
             if hashlib.sha256((root / version / name).read_bytes()).hexdigest() != expected:
                 parser.error(f"Snapshot changed for {version} {name}")
-    output = benchmark(root)
+    output = benchmark(root, versions=pair)
     (root / "hook-times.json").write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
     raise SystemExit(0 if output["passed"] else 1)

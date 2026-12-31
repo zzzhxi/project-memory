@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -14,6 +15,7 @@ BASELINES = {
     "0.8.0": "3661f2a30bcdb34e885b578e1395b7f01fe299e1",
     "0.8.1": "74db031ac59a01a5cf465512cec4b56c3a339af1",
     "0.9.3": "45a9aa8585b7a1279775992d1c817db5571838f1",
+    "1.0.0": "69467f26d1db8a2db51bac0c30d19ec059a4044d",
 }
 MEMSEARCH = {"repository": "https://github.com/zilliztech/memsearch", "tag": "v0.4.32",
              "commit": "daffc55662604d079316606b7edf932f9c32555c"}
@@ -115,7 +117,10 @@ def prepare(output):
         raise ValueError("Choose a new report directory outside the repository")
     output.mkdir(parents=True, exist_ok=False)
     versions = {v: snapshot(output, v, ref) for v, ref in BASELINES.items()}
-    versions["1.0.0"] = snapshot(output, "1.0.0")
+    candidate = json.loads((REPO_ROOT / PACKAGE / ".codex-plugin/plugin.json").read_bytes())["version"]
+    if candidate in versions or not re.fullmatch(r"\d+\.\d+\.\d+", candidate):
+        raise ValueError("Invalid or duplicate candidate version")
+    versions[candidate] = snapshot(output, candidate)
     fixtures = Path("benchmarks/fixtures/recall")
     for name in filter(None, git("ls-files", "-z", "--", fixtures.as_posix()).decode().split("\0")):
         source = REPO_ROOT / name
@@ -126,7 +131,7 @@ def prepare(output):
         target.write_bytes(source.read_bytes())
     corpus = map_corpus(output / "fixtures")
     write_json(output / "questions.json", corpus)
-    write_json(output / "versions.json", {"environment": collect_environment(), "versions": versions,
+    write_json(output / "versions.json", {"environment": collect_environment(), "versions": versions, "candidate": candidate,
                                           "memsearch": MEMSEARCH, "corpus": corpus["files"]})
     print(f"Frozen {len(versions)} packages and mapped {len(corpus['questions'])} questions.")
 
