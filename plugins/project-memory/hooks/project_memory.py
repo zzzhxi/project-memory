@@ -91,6 +91,7 @@ def filesystem_root(root):
 _MEMORY_INDEX_CACHE = {}
 _MEMORY_RECALL_CACHE = {}
 _MEMORY_GOVERNANCE_CACHE = {}
+_MEMORY_PURGE_CACHE = {}
 
 
 class _ModuleProxy:
@@ -138,6 +139,10 @@ def _load_memory_recall():
 
 def _load_memory_governance():
     return _load_sibling_module("memory_governance.py", "_pm_memory_governance", _MEMORY_GOVERNANCE_CACHE)
+
+
+def _load_memory_purge():
+    return _load_sibling_module("memory_purge.py", "_pm_memory_purge", _MEMORY_PURGE_CACHE)
 
 
 def same_resolved_path(path):
@@ -1209,12 +1214,17 @@ class ProjectMemory:
         except Exception:
             return
 
+    def check_pending_purge(self):
+        if (self.runtime / "purge-journal.json").exists():
+            raise OSError("永久清除尚未完成，已暂停写入记忆。运行 doctor 后重试原清除命令。")
+
     def archive(self, before):
         moved, skipped, archived_open = [], [], []
         if not self.memory.is_dir():
             return moved, skipped, archived_open
         target = self.memory / "archive"
         with append_lock(self.memory / ".append.lock"):
+            self.check_pending_purge()
             all_logs = sorted(self.dated_logs(date.today()))
             all_open = self.open_items_with_ids(all_logs, apply_cutoff=False)
             moved_dates = set()
@@ -1692,6 +1702,7 @@ class ProjectMemory:
             text = task_entry(markdown, title, prepared_at, include_task_ids=True)
             self.memory.mkdir(parents=True, exist_ok=True)
         with append_lock(lock):
+            self.check_pending_purge()
             now = datetime.now()
             today = now.date()
             if receipt and (recorded := self.existing_entry(receipt, today)):
@@ -1808,9 +1819,19 @@ class ProjectMemory:
                     same_resolved_path(path)
                     and not path.is_symlink()
                     and path.is_file()
-                    and path.stat().st_mtime < cutoff
+                    and (original := path.stat()).st_mtime < cutoff
                 ):
-                    path.unlink(missing_ok=True)
+                    if is_state:
+                        path.unlink(missing_ok=True)
+                        continue
+                    # An interrupted purge may still need an old claimed
+                    # draft. Also recheck its identity after waiting.
+                    with append_lock(self.runtime / ".draft.lock"):
+                        self.check_pending_purge()
+                        current = path.lstat()
+                        if (same_resolved_path(path) and os.path.samestat(original, current)
+                                and current.st_mtime < cutoff):
+                            path.unlink(missing_ok=True)
             except OSError:
                 continue
 
@@ -2228,6 +2249,18 @@ def clean_draft(draft, original, content):
 
 
 def run_append(project, args):
+    # Serialize reading and consuming runtime drafts with permanent purge.
+    # Lock order across both paths is draft -> append -> index.
+    if args.file is not None and project.runtime.is_dir() and same_resolved_path(project.runtime):
+        try:
+            with append_lock(project.runtime / ".draft.lock"):
+                return _run_append(project, args)
+        except OSError as error:
+            raise SystemExit(str(error)) from error
+    return _run_append(project, args)
+
+
+def _run_append(project, args):
     args.receipt = turn_receipt(project, args.session, args.receipt)
     markdown = args.markdown
     draft = None

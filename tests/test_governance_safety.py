@@ -44,6 +44,160 @@ class GovernanceSafetyTests(unittest.TestCase):
     def change(self, action, tid=A, **kwargs):
         return self.gov.run_govern_state_change(self.p, hooks, action, tid, reason="test", apply=True, **kwargs)
 
+    def test_runtime_redirect_after_preview(self):
+        outside = self.root / "independent"
+        outside.mkdir()
+        marker = outside / self.journal.name
+        marker.write_bytes(b"must survive")
+        token = self.purge()["confirm_token"]
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(self.p.runtime))
+        else:
+            self.p.runtime.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(OSError):
+            self.purge(token=token)
+        self.assertEqual(marker.read_bytes(), b"must survive")
+        self.assertIn(A, self.log.read_text(encoding="utf8"))
+
+    def test_shared_line_is_not_a_draft_match(self):
+        self.p.ensure_runtime()
+        common = "All tests pass on Windows."
+        self.log.write_bytes(task(A, "taskA", common).encode())
+        self.draft.write_bytes(("# taskB\n" + common + "\nkeep other work").encode())
+        original = self.draft.read_bytes()
+        self.assertFalse(self.purge()["impact"]["drafts"])
+        self.apply()
+        self.assertEqual(self.draft.read_bytes(), original)
+
+    def test_short_and_multitask_drafts(self):
+        self.p.ensure_runtime()
+        original = b"# alphafoo\r\n\r\nshort\r\n"
+        self.draft.write_bytes(original)
+        multi = self.p.runtime / "saved-multi.md"
+        keep = b"# second\nuntouched"
+        multi.write_bytes(original + keep)
+        self.apply()
+        self.assertFalse(self.draft.exists())
+        self.assertEqual(multi.read_bytes(), keep)
+
+    def test_mixed_wrapper_and_non_utf8_bytes(self):
+        other = task(B, "治理更正：人工复核", f"- 待办：检查\n- 治理：停用 {A}｜依据：test")
+        keep = other.encode() + b"\xff\rkeep\x0b\nno trailing newline"
+        bom = b"\xef\xbb\xbf"
+        self.log.write_bytes(bom + task(A, "alpha", "short").encode() + keep)
+        self.assertIn(B, [x["task_id"] for x in json.loads(self.p.recall("人工复核", as_json=True))["results"]])
+        self.apply()
+        expected = keep.replace(f"- 治理：停用 {A}｜依据：test\n".encode(), b"")
+        self.assertEqual(self.log.read_bytes(), bom + expected)
+
+    def test_derived_id_drift_refused_before_write(self):
+        self.log.write_bytes(b"## legacy\nbody\n\n" * 2)
+        first, second = self.states()
+        self.change("suppress", second)
+        before = self.log.read_bytes()
+        with self.assertRaisesRegex(ValueError, "标识"):
+            self.purge(first)
+        self.assertEqual(before, self.log.read_bytes())
+        self.assertEqual(self.states()[second]["status"], "invalidated")
+
+    def test_draft_replacement_during_cleanup_is_preserved(self):
+        self.p.ensure_runtime()
+        self.draft.write_bytes(b"# alphafoo\nshort")
+        original = hooks.atomic_write
+
+        def replace_draft(path, content):
+            original(path, content)
+            if path == self.log:
+                self.draft.write_bytes(b"# new\nindependent work")
+
+        with patch.object(hooks, "atomic_write", replace_draft):
+            with self.assertRaises(OSError):
+                self.apply()
+        self.assertEqual(self.draft.read_bytes(), b"# new\nindependent work")
+        self.assertTrue(self.journal.exists())
+        with self.assertRaises(OSError):
+            self.p.append("# other\nkeep", None)
+        with self.assertRaises(OSError):
+            self.p.archive(date.today())
+        result = self.apply()
+        self.assertTrue(result["applied_summary"]["preserved_replacements"])
+        self.assertEqual(self.draft.read_bytes(), b"# new\nindependent work")
+        self.assertFalse(self.journal.exists())
+
+    def test_interrupted_cleanup_resumes_even_when_target_is_gone(self):
+        self.p.reindex()
+        token = self.purge()["confirm_token"]
+        unlink = Path.unlink
+
+        def fail(path, *args, **kwargs):
+            if path.name == "index.sqlite3":
+                raise PermissionError("locked")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", fail):
+            with self.assertRaises(OSError):
+                self.purge(token=token)
+        before = self.journal.read_bytes()
+        self.assertNotIn(b"alphafoo", before)
+        with self.assertRaises(ValueError):
+            self.apply(B)
+        self.assertEqual(before, self.journal.read_bytes())
+        self.assertNotIn(A, self.states())
+        self.assertEqual(self.purge()["confirm_token"], token)
+        result = self.purge(token=token)
+        self.assertTrue(result["resuming"])
+        self.assertFalse(self.journal.exists())
+        self.assertTrue(result["applied_summary"]["index_rebuilt_clean"])
+        self.assertNotIn(b"alphafoo", (self.p.runtime / "index.sqlite3").read_bytes())
+
+    def test_mid_rewrite_crash_and_rebuild_failure_are_recoverable(self):
+        self.p.reindex()
+        summary = self.p.memory / "MEMORY.md"
+        summary.write_bytes(f"# Notes\nkeep\n- {A}\n".encode())
+        token = self.purge(include_summary=True)["confirm_token"]
+        write = hooks.atomic_write
+
+        def fail(path, data):
+            if path == self.log:
+                raise PermissionError("locked")
+            write(path, data)
+
+        with patch.object(hooks, "atomic_write", fail), self.assertRaises(OSError):
+            self.purge(token=token, include_summary=True)
+        self.assertNotIn(A.encode(), summary.read_bytes())
+        self.assertIn(A.encode(), self.log.read_bytes())
+        with patch.object(hooks._load_memory_index(), "_rebuild_index", side_effect=RuntimeError("disk full")):
+            with self.assertRaisesRegex(OSError, "重建失败"):
+                self.purge(token=token, include_summary=True)
+        self.assertEqual(json.loads(self.journal.read_bytes())["phase"], "rebuilding")
+        self.purge(token=token, include_summary=True)
+        self.assertFalse(self.journal.exists())
+
+    def test_index_publication_cannot_race_markdown_rewrite(self):
+        write = hooks.atomic_write
+        attempted = []
+
+        def competing_rebuild(path, data):
+            if path == self.log:
+                attempted.append(True)
+                with self.assertRaises(OSError):
+                    self.p.reindex()
+            write(path, data)
+
+        with patch.object(hooks, "atomic_write", competing_rebuild):
+            self.apply()
+        self.assertTrue(attempted)
+        self.assertFalse((self.p.runtime / "index.sqlite3").exists())
+
+    def test_legacy_or_corrupt_journals_are_never_overwritten(self):
+        self.p.ensure_runtime()
+        for original in [b"bad", b'{"phase":"cleanup_incomplete"}']:
+            self.journal.write_bytes(original)
+            with self.assertRaises(ValueError):
+                self.apply()
+            self.assertEqual(original, self.journal.read_bytes())
+
     def test_summary_baseline_restore_and_same_source_resuppression(self):
         summary = self.p.memory / "MEMORY.md"
         summary.write_bytes(f"# Rule\n- 治理：停用 {A}｜依据：expired".encode())
@@ -110,6 +264,17 @@ class GovernanceSafetyTests(unittest.TestCase):
             self.assertEqual(out["candidate_source"], "index" if indexed else "direct")
             self.assertEqual([item["task_id"] for item in out["results"]], [A])
 
+    def test_index_manifest_binds_contents_not_size(self):
+        self.p.ensure_runtime()
+        db = self.p.runtime / "index.sqlite3"
+        db.write_bytes(b"one")
+        token = self.purge()["confirm_token"]
+        db.write_bytes(b"two")
+        with self.assertRaises(ValueError):
+            self.purge(token=token)
+        self.assertEqual(db.read_bytes(), b"two")
+        self.assertIn(A.encode(), self.log.read_bytes())
+
     def test_active_wal_uses_direct_read_and_skips_diagnostic_open(self):
         self.p.reindex()
         conn = sqlite3.connect(self.p.runtime / "index.sqlite3")
@@ -130,6 +295,65 @@ class GovernanceSafetyTests(unittest.TestCase):
         self.assertEqual(state[B]["supersedes"], [])
         self.assertEqual(state[B]["history"][0]["op"], "supersede")
 
+    def test_competing_reindex_finishes_before_confirmation_is_checked(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        original = hooks._load_memory_index()._parse_file_for_index
+        started, release = Event(), Event()
+
+        def hold_snapshot(*args):
+            data = original(*args)
+            started.set()
+            self.assertTrue(release.wait(10))
+            return data
+
+        token = self.purge()["confirm_token"]
+        with patch.object(hooks._load_memory_index(), "_parse_file_for_index", hold_snapshot):
+            with ThreadPoolExecutor(2) as pool:
+                rebuilding = pool.submit(self.p.reindex)
+                self.assertTrue(started.wait(10))
+                clearing = pool.submit(self.purge, A, token)
+                release.set()
+                rebuilding.result(timeout=15)
+                with self.assertRaises(ValueError):
+                    clearing.result(timeout=15)
+        self.assertIn(A.encode(), self.log.read_bytes())
+        self.apply()
+        self.assertNotIn(b"alphafoo", (self.p.runtime / "index.sqlite3").read_bytes())
+
+    def test_unrelated_single_note_reference_and_temp_backup_are_kept(self):
+        self.p.ensure_runtime()
+        note = f"# unrelated\n- follow up on {A}".encode()
+        self.draft.write_bytes(note)
+        backup = self.p.runtime / "index-extra.tmp.backup"
+        backup.write_bytes(b"keep")
+        os.utime(backup, (1, 1))
+        self.p.reindex()
+        preview = self.purge()
+        self.assertEqual(preview["review_drafts"], [self.draft.relative_to(self.p.root).as_posix()])
+        self.assertFalse(preview["impact"]["drafts"])
+        self.apply()
+        self.assertEqual(self.draft.read_bytes(), note)
+        self.assertEqual(backup.read_bytes(), b"keep")
+
+    def test_timestamp_and_inner_headings_match_append_format(self):
+        self.p.ensure_runtime()
+        self.draft.write_bytes(b"# 2026-12-31 09:10 alphafoo\n## Heading\nshort")
+        self.log.write_bytes(task(A, "11:00 alphafoo", "### Heading\nshort").encode())
+        self.apply()
+        self.assertFalse(self.draft.exists())
+
     def test_leading_subheading_kept_in_replacement(self):
         self.change("supersede", body="## New conclusion\nchanged")
         self.assertIn(b"### New conclusion\nchanged", self.log.read_bytes())
+
+    def test_pending_recovery_prevents_pruning_claimed_draft(self):
+        self.p.ensure_runtime()
+        claimed = self.p.runtime / ("saved-" + "a" * 32 + ".md")
+        claimed.write_bytes(b"# claimed\npreserve")
+        os.utime(claimed, (1, 1))
+        self.journal.write_bytes(b'{"phase":"cleanup_incomplete"}')
+        self.p.prune_state()
+        self.assertEqual(claimed.read_bytes(), b"# claimed\npreserve")
+        self.assertIn("人工核对", json.loads(self.p.doctor(as_json=True))["incomplete_purge_journal"]["recovery"])

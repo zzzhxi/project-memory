@@ -1,9 +1,7 @@
-"""Memory governance, state events, curation suggestions, purge, and diagnostics (0.9.2)."""
+"""Memory governance, state events, curation suggestions, purge, and diagnostics."""
 
 from __future__ import annotations
 
-import hashlib
-import io
 import json
 import os
 import re
@@ -940,14 +938,6 @@ def format_curation_suggestions_text(hooks_mod, sug: dict) -> str:
     return "\n".join(lines)
 
 
-def _cleanup_stale_index_temps(project, hooks_mod):
-    if not project.runtime.is_dir() or not hooks_mod.same_resolved_path(project.runtime):
-        return
-    idx = hooks_mod._load_memory_index()
-    if idx is not None:
-        idx._cleanup_stale_tmp(project.runtime)
-
-
 def run_govern_state_change(
     project,
     hooks_mod,
@@ -1125,443 +1115,11 @@ def format_govern_state_change_text(payload: dict) -> str:
     return "\n".join(lines)
 
 
-def _parse_file_blocks_for_purge(hooks_mod, path: Path):
-    """Parse exact 1-based non-receipt line sets per task block, matching memory_recall.parse_file_tasks 1:1."""
-    raw_bytes = path.read_bytes()
-    text = raw_bytes.decode("utf-8-sig", errors="replace")
-    # Use StringIO(newline="") so line splits strictly match newline=None (\r\n, \n, \r only — never \u2028/\f/\v)
-    # while preserving original line endings byte-for-byte.
-    raw_lines = io.StringIO(text, newline="").readlines()
-    stream = io.StringIO(text, newline=None)
-
-    blocks = []
-    current = None
-    for number, (line, kind) in enumerate(hooks_mod.code_aware_lines(stream), 1):
-        if kind is None and hooks_mod.RECEIPT_COMMENT.fullmatch(line):
-            # Receipt comments belong to the turn batch, NEVER to any excised task block;
-            # keep `current` unchanged to match parse_file_tasks 1:1.
-            continue
-        if kind is None and (tmatch := hooks_mod.TASK_ID_COMMENT.fullmatch(line)):
-            if current is None:
-                current = {"heading_line": None, "body_lines": [], "explicit_ids": [], "line_nums": set()}
-                blocks.append(current)
-            current["explicit_ids"].append(tmatch.group(1))
-            current["line_nums"].add(number)
-            continue
-        heading = hooks_mod.TASK_HEADING.match(line) if kind is None else None
-        if heading:
-            current = {"heading_line": line, "body_lines": [], "explicit_ids": [], "line_nums": {number}}
-            blocks.append(current)
-            continue
-        if current is None:
-            current = {"heading_line": None, "body_lines": [], "explicit_ids": [], "line_nums": set()}
-            blocks.append(current)
-        current["body_lines"].append((number, line))
-        current["line_nums"].add(number)
-
-    recall_mod = hooks_mod._load_memory_recall()
-    rel_name = path.name
-    if rel_name == "MEMORY.md":
-        rel_path = "MEMORY.md"
-        fdate = None
-    elif path.parent.name == "archive":
-        rel_path = f"archive/{rel_name}"
-        try:
-            fdate = date.fromisoformat(path.stem).isoformat()
-        except ValueError:
-            fdate = None
-    else:
-        rel_path = rel_name
-        try:
-            fdate = date.fromisoformat(path.stem).isoformat()
-        except ValueError:
-            fdate = None
-    scope = recall_mod.file_scope_tag(rel_path, fdate)
-    occ_counts: dict[str, int] = defaultdict(int)
-
-    enriched = []
-    for blk in blocks:
-        if blk["heading_line"] is None and not any(ln.strip() for _, ln in blk["body_lines"]):
-            continue
-        unique_explicit = list(dict.fromkeys(blk["explicit_ids"]))
-        if len(unique_explicit) == 1:
-            blk_id = unique_explicit[0]
-        else:
-            canon = recall_mod._canonical_section_text(blk["heading_line"], blk["body_lines"])
-            digest = hashlib.sha256(canon.encode("utf-8", "surrogatepass")).hexdigest()[:12]
-            occ_counts[digest] += 1
-            blk_id = f"d_{scope}_{occ_counts[digest]}_{digest}"
-        blk["task_id"] = blk_id
-        blk["unique_explicit"] = unique_explicit
-        enriched.append(blk)
-    return raw_lines, enriched
-
-
-def _find_task_excision_range(hooks_mod, path: Path, target_task_id: str, is_explicit: bool):
-    """Return raw_lines and 0-based line indices to excise for target_task_id, preserving turn receipts."""
-    raw_lines, blocks = _parse_file_blocks_for_purge(hooks_mod, path)
-    remove_indices: set[int] = set()
-    for blk in blocks:
-        matched = (target_task_id in blk["unique_explicit"]) if is_explicit else (blk["task_id"] == target_task_id)
-        if matched:
-            for num in blk["line_nums"]:
-                remove_indices.add(num - 1)
-    return raw_lines, remove_indices
-
-
-def _rewrite_markdown_excluding_lines(raw_lines: list[str], remove_indices: set[int]) -> bytes:
-    """Excise only remove_indices and tidy boundary blanks adjacent to removals without touching unrelated sections."""
-    if not remove_indices:
-        return "".join(raw_lines).encode("utf-8")
-    kept_pairs = [(idx, line) for idx, line in enumerate(raw_lines) if idx not in remove_indices]
-    # Remove leading blank lines ONLY if lines before the first kept line were excised.
-    while kept_pairs and not kept_pairs[0][1].strip() and kept_pairs[0][0] > 0 and any(
-        r < kept_pairs[0][0] for r in remove_indices
-    ):
-        kept_pairs.pop(0)
-    # Remove trailing blank lines ONLY if lines after the last kept line were excised.
-    while kept_pairs and not kept_pairs[-1][1].strip() and any(
-        r > kept_pairs[-1][0] for r in remove_indices
-    ):
-        kept_pairs.pop()
-
-    # Collapse extra blank lines ONLY across a seam where lines were removed in between.
-    cleaned = []
-    for pos, (orig_idx, line) in enumerate(kept_pairs):
-        if cleaned and not line.strip():
-            prev_orig_idx, prev_line = cleaned[-1]
-            crossed_seam = any(prev_orig_idx < r < orig_idx for r in remove_indices)
-            if crossed_seam and not prev_line.strip():
-                continue
-        cleaned.append((orig_idx, line))
-
-    out_lines = [line for _, line in cleaned]
-    if out_lines and not out_lines[-1].endswith(("\n", "\r")):
-        out_lines[-1] += "\n"
-    return "".join(out_lines).encode("utf-8")
-
-
-def _check_git_tracked_paths(project, hooks_mod, rel_paths: list[str]) -> list[str]:
-    if not rel_paths:
-        return []
-    tracked_raw = hooks_mod.git_output(project.root, "ls-files", "-z", "--", *rel_paths)
-    if not isinstance(tracked_raw, bytes):
-        return []
-    return sorted(
-        os.fsdecode(part).replace("\\", "/")
-        for part in tracked_raw.split(b"\0")
-        if part
-    )
-
-
-def _build_purge_plan(project, hooks_mod, target_id: str, *, include_summary: bool = False, today: date | None = None):
-    today = today or date.today()
-    recall_mod = hooks_mod._load_memory_recall()
-    if recall_mod is None:
-        raise RuntimeError("任务召回模块 memory_recall.py 缺失。")
-
-    target_task = recall_mod.resolve_task_by_id(project, hooks_mod, target_id, today=today)
-    tid = target_task["task_id"]
-    is_explicit = target_task["id_kind"] == "explicit"
-
-    # Extract distinctive body snippets for matching un-appended drafts in .hook-state
-    body_tokens = [tid]
-    for _, line in _iter_non_fenced_lines(target_task["body_lines"]):
-        stripped = line.strip()
-        if len(stripped) >= 12 and not stripped.startswith("- 治理："):
-            body_tokens.append(stripped)
-            if len(body_tokens) >= 4:
-                break
-
-    daily_hits = []
-    archive_hits = []
-    summary_hits = []
-    file_hashes = []
-    workspace_rel_paths = []
-
-    wrapper_title_re = re.compile(r"^(?:治理更正|停止召回|恢复召回)：")
-
-    def inspect_markdown(path: Path, rel_mem: str, bucket: list, is_summary_file: bool = False):
-        raw_bytes = path.read_bytes()
-        sha = hashlib.sha256(raw_bytes).hexdigest()
-        is_target_file = rel_mem == target_task["rel_path"]
-        raw_lines, blocks = _parse_file_blocks_for_purge(hooks_mod, path)
-        remove_indices: set[int] = set()
-        if is_target_file:
-            for blk in blocks:
-                matched = (tid in blk["unique_explicit"]) if is_explicit else (blk["task_id"] == tid)
-                if matched:
-                    for num in blk["line_nums"]:
-                        remove_indices.add(num - 1)
-            if not remove_indices:
-                raise RuntimeError(f"无法在 {rel_mem} 中唯一定位目标任务 {tid} 的物理行范围，已中止清除。")
-
-        # Remove whole pure governance wrapper blocks that exclusively target tid (I4)
-        for blk in blocks:
-            if not blk["heading_line"]:
-                continue
-            raw_t = hooks_mod.TASK_HEADING.match(blk["heading_line"])
-            clean_t = hooks_mod.HEADING_TIME.sub("", hooks_mod.normalize_title(raw_t.group(1))).strip() if raw_t else ""
-            if wrapper_title_re.match(clean_t):
-                sig = extract_task_governance_signals(blk["heading_line"], blk["body_lines"])
-                valid_evs = [e for e in sig["events"] if e.get("valid")]
-                if valid_evs and all(e["target_id"] == tid for e in valid_evs):
-                    for num in blk["line_nums"]:
-                        remove_indices.add(num - 1)
-
-        # Also remove non-fenced governance event lines targeting tid (and for summary with --include-summary, lines mentioning tid)
-        stream = io.StringIO(raw_bytes.decode("utf-8-sig", errors="replace"), newline=None)
-        for num, (line, kind) in enumerate(hooks_mod.code_aware_lines(stream), 1):
-            if kind is not None:
-                continue
-            ev = parse_governance_line(line, num)
-            if ev and ev.get("valid") and (ev["target_id"] == tid or ev["replacement_id"] == tid or ev["other_id"] == tid):
-                remove_indices.add(num - 1)
-            elif is_summary_file and include_summary and tid in line:
-                remove_indices.add(num - 1)
-
-        if remove_indices or (is_summary_file and tid in raw_bytes.decode("utf-8-sig", errors="replace")):
-            ws_rel = path.relative_to(project.root).as_posix()
-            entry = {
-                "path": ws_rel,
-                "memory_rel": rel_mem,
-                "is_target_file": is_target_file,
-                "lines_to_remove": sorted(idx + 1 for idx in remove_indices),
-                "will_modify": bool(remove_indices),
-                "note": (
-                    "将物理移除目标任务段落并保留无关任务与回执"
-                    if is_target_file
-                    else (
-                        "将移除引用目标标识的治理包装项或行（MEMORY.md 仅自动清理含目标 ID 的行，手动提炼摘要请人工核对）"
-                        if remove_indices
-                        else "提及目标标识（需加 --include-summary 同步清理含目标 ID 的长期笔记行；手动提炼摘要请人工核对）"
-                    )
-                ),
-                "_abs_path": path,
-                "_raw_lines": raw_lines,
-                "_remove_indices": remove_indices,
-            }
-            bucket.append(entry)
-            file_hashes.append((ws_rel, sha, sorted(remove_indices)))
-            workspace_rel_paths.append(ws_rel)
-
-    if summary := project.summary_file():
-        inspect_markdown(summary, "MEMORY.md", summary_hits, is_summary_file=True)
-    for _, path in sorted(project.dated_logs(today), reverse=True):
-        inspect_markdown(path, path.name, daily_hits)
-    for path in project.archive_files():
-        inspect_markdown(path, f"archive/{path.name}", archive_hits)
-
-    # Scan drafts (including saved-*.md matched by content only!), index, temp files, and SQLite journals
-    draft_hits = []
-    index_hits = []
-    temp_hits = []
-    journal_hits = []
-    if project.runtime.is_dir() and hooks_mod.same_resolved_path(project.runtime):
-        for child in sorted(project.runtime.iterdir(), key=lambda p: p.name):
-            name = child.name
-            if child.is_symlink() or not child.is_file():
-                continue
-            ws_rel = child.relative_to(project.root).as_posix()
-            st_size = child.stat().st_size
-            if name == "index.sqlite3":
-                index_hits.append({"path": ws_rel, "bytes": st_size, "_abs_path": child})
-                file_hashes.append((ws_rel, str(st_size), []))
-            elif name in ("index.sqlite3-wal", "index.sqlite3-shm", "index.sqlite3-journal"):
-                journal_hits.append({"path": ws_rel, "bytes": st_size, "_abs_path": child})
-                file_hashes.append((ws_rel, str(st_size), []))
-            elif name.startswith("index-") and ".tmp" in name:
-                temp_hits.append({"path": ws_rel, "bytes": st_size, "_abs_path": child})
-                file_hashes.append((ws_rel, str(st_size), []))
-            elif child.suffix.lower() == ".md":
-                try:
-                    dtext = child.read_text(encoding="utf-8-sig", errors="replace")
-                except OSError:
-                    continue
-                if any(tok in dtext for tok in body_tokens):
-                    draft_hits.append({"path": ws_rel, "bytes": st_size, "_abs_path": child})
-                    file_hashes.append((ws_rel, hashlib.sha256(dtext.encode("utf-8")).hexdigest(), []))
-
-    git_tracked = _check_git_tracked_paths(project, hooks_mod, workspace_rel_paths)
-    token_material = json.dumps(
-        {"target_id": tid, "include_summary": include_summary, "files": file_hashes},
-        ensure_ascii=False,
-        sort_keys=True,
-    )
-    confirm_token = hashlib.sha256(token_material.encode("utf-8")).hexdigest()[:12]
-
-    return {
-        "target_task": target_task,
-        "daily_hits": daily_hits,
-        "archive_hits": archive_hits,
-        "summary_hits": summary_hits,
-        "draft_hits": draft_hits,
-        "index_hits": index_hits,
-        "temp_hits": temp_hits,
-        "journal_hits": journal_hits,
-        "git_tracked": git_tracked,
-        "confirm_token": confirm_token,
-    }
-
-
-def _strip_internal_fields(items: list[dict]) -> list[dict]:
-    return [{k: v for k, v in item.items() if not k.startswith("_")} for item in items]
-
-
-def run_govern_purge(
-    project,
-    hooks_mod,
-    target_id: str,
-    *,
-    reason: str,
-    include_summary: bool = False,
-    confirm_token: str | None = None,
-    today: date | None = None,
-):
-    """G4 dedicated permanent purge workflow: preview impact manifest by default, execute only with valid confirm token."""
-    today = today or date.today()
-    reason_clean = " ".join((reason or "").split()).strip()
-    if not reason_clean:
-        raise ValueError("永久清除必须通过 --reason 提供依据。")
-
-    plan = _build_purge_plan(project, hooks_mod, target_id, include_summary=include_summary, today=today)
-    target = plan["target_task"]
-
-    if plan["git_tracked"]:
-        git_warning = (
-            f"警告：以下受影响文件已被 Git 跟踪（{', '.join(plan['git_tracked'])}）。"
-            "本地永久清除仅删除当前工作树与本地索引中的内容，无法改写已有 Git 提交历史、远程仓库或外部备份；"
-            "如需清理 Git 历史，请按团队流程单独处理。"
-        )
-    else:
-        git_warning = (
-            "边界说明：永久清除覆盖本工作区的 Markdown 原文、草稿、SQLite 索引、临时文件与数据库日志，"
-            "但无法清理外部备份、独立同步副本或历史上曾提交过的 Git 记录。"
-        )
-
-    recovery_design = (
-        "中断恢复：执行前在 `.workbuddy/.hook-state/purge-journal.json` 记录操作清单，每个 Markdown 文件采用同目录原子替换；"
-        "若中途异常中断，`doctor` 会检出未完成日志并提示重新执行预览/清除及 `reindex`。"
-    )
-
-    payload = {
-        "schema_version": SCHEMA_VERSION,
-        "mode": "preview",
-        "action": "purge",
-        "reason": reason_clean,
-        "include_summary": include_summary,
-        "target": {
-            "task_id": target["task_id"],
-            "title": target["display_title"] or "(无标题)",
-            "source": f"{target['rel_path']}:L{target['start_line']}-L{target['end_line']}",
-        },
-        "confirm_token": plan["confirm_token"],
-        "impact": {
-            "summary": _strip_internal_fields(plan["summary_hits"]),
-            "daily_logs": _strip_internal_fields(plan["daily_hits"]),
-            "archive": _strip_internal_fields(plan["archive_hits"]),
-            "drafts": _strip_internal_fields(plan["draft_hits"]),
-            "index": _strip_internal_fields(plan["index_hits"]),
-            "temp_files": _strip_internal_fields(plan["temp_hits"]),
-            "db_journals": _strip_internal_fields(plan["journal_hits"]),
-        },
-        "git_tracked_files": plan["git_tracked"],
-        "git_boundary_warning": git_warning,
-        "recovery_protocol": recovery_design,
-    }
-
-    if confirm_token is None:
-        return payload
-
-    if confirm_token.strip() != plan["confirm_token"]:
-        raise ValueError(
-            "永久清除确认口令不匹配（或工作区文件在预览后已变化），已拒绝执行。"
-            "请先不带 --confirm 重新运行预览并核对影响清单。"
-        )
-
-    # Execute permanent purge inside append_lock with crash-recovery journal & atomic rewrites.
-    project.memory.mkdir(parents=True, exist_ok=True)
-    project.ensure_runtime()
-    journal_path = project.runtime / PURGE_JOURNAL_NAME
-    had_index = bool(plan["index_hits"])
-
-    with hooks_mod.append_lock(project.memory / ".append.lock"):
-        # Re-verify inside lock so concurrent edits cannot be silently overwritten.
-        locked_plan = _build_purge_plan(project, hooks_mod, target_id, include_summary=include_summary, today=today)
-        if locked_plan["confirm_token"] != plan["confirm_token"]:
-            raise ValueError("锁定期间工作区记忆发生变化，已中止永久清除，请重新预览。")
-
-        journal_data = {
-            "target_id": target["task_id"],
-            "phase": "rewriting",
-            "started_at": datetime.now().isoformat(timespec="seconds"),
-            "affected_markdown": [
-                item["path"]
-                for item in (*locked_plan["summary_hits"], *locked_plan["daily_hits"], *locked_plan["archive_hits"])
-                if item["will_modify"]
-            ],
-        }
-        hooks_mod.atomic_write(journal_path, json.dumps(journal_data, ensure_ascii=False, indent=2).encode("utf-8"))
-
-        rewritten_files = []
-        for entry in (*locked_plan["summary_hits"], *locked_plan["daily_hits"], *locked_plan["archive_hits"]):
-            if not entry["will_modify"]:
-                continue
-            abs_path: Path = entry["_abs_path"]
-            if not hooks_mod.same_resolved_path(abs_path):
-                raise OSError(f"拒绝改写非安全路径：{abs_path}")
-            new_bytes = _rewrite_markdown_excluding_lines(entry["_raw_lines"], entry["_remove_indices"])
-            hooks_mod.atomic_write(abs_path, new_bytes)
-            rewritten_files.append(entry["path"])
-
-        journal_data["phase"] = "cleaning_runtime"
-        hooks_mod.atomic_write(journal_path, json.dumps(journal_data, ensure_ascii=False, indent=2).encode("utf-8"))
-
-        removed_runtime = []
-        failed_runtime = []
-        for entry in (*locked_plan["draft_hits"], *locked_plan["index_hits"], *locked_plan["temp_hits"], *locked_plan["journal_hits"]):
-            abs_path = entry["_abs_path"]
-            try:
-                if abs_path.is_file() and not abs_path.is_symlink() and hooks_mod.same_resolved_path(abs_path):
-                    abs_path.unlink(missing_ok=True)
-                    removed_runtime.append(entry["path"])
-            except OSError:
-                failed_runtime.append(entry["path"])
-
-        rebuilt_index = False
-        if had_index and not failed_runtime:
-            try:
-                idx = hooks_mod._load_memory_index()
-                if idx is not None:
-                    idx.rebuild_index(project, hooks_mod, today=today)
-                    rebuilt_index = True
-            except Exception:
-                rebuilt_index = False
-
-        # Never silently declare permanent purge complete if any cache/index/draft could not be cleared!
-        stale_index_remains = had_index and not rebuilt_index and (project.runtime / "index.sqlite3").exists()
-        if failed_runtime or stale_index_remains:
-            remaining = list(dict.fromkeys([
-                *failed_runtime,
-                *([] if not stale_index_remains else [".workbuddy/.hook-state/index.sqlite3"]),
-            ]))
-            journal_data["phase"] = "cleanup_incomplete"
-            journal_data["remaining_files"] = remaining
-            hooks_mod.atomic_write(journal_path, json.dumps(journal_data, ensure_ascii=False, indent=2).encode("utf-8"))
-            raise OSError(
-                f"永久清除已改写 Markdown，但以下缓存/草稿/索引未能清理（可能被其他进程占用）：{', '.join(remaining)}。"
-                "已保留 purge-journal.json，请关闭占用进程后运行 `reindex` 或重新核对清理。"
-            )
-
-        journal_path.unlink(missing_ok=True)
-
-    payload["mode"] = "applied"
-    payload["applied_summary"] = {
-        "rewritten_markdown": rewritten_files,
-        "removed_runtime_files": removed_runtime,
-        "index_rebuilt_clean": rebuilt_index,
-    }
-    return payload
+def run_govern_purge(project, hooks_mod, target_id, **kwargs):
+    purge = hooks_mod._load_memory_purge()
+    if purge is None:
+        raise RuntimeError("缺少永久清除模块 memory_purge.py。")
+    return purge.run(project, hooks_mod, hooks_mod._load_memory_governance(), target_id, **kwargs)
 
 
 def format_govern_purge_text(payload: dict) -> str:
@@ -1597,10 +1155,14 @@ def format_govern_purge_text(payload: dict) -> str:
             )
             lines.append(f"- {label}（{len(items)} 项）：{desc}")
     lines.append("")
+    for path in payload["review_drafts"]:
+        lines.append(f"需人工核对的引用（保留）：{path}")
     lines.append(payload["git_boundary_warning"])
     lines.append(payload["recovery_protocol"])
     if payload["mode"] == "applied":
         summary = payload["applied_summary"]
+        for path in summary["preserved_replacements"]:
+            lines.append(f"已保留新换入的草稿：{path}")
         lines.append(
             f"\n执行结果：已改写 {len(summary['rewritten_markdown'])} 篇 Markdown，"
             f"清理 {len(summary['removed_runtime_files'])} 个缓存/草稿/日志文件，"
@@ -1829,18 +1391,25 @@ def build_doctor_report(project, hooks_mod, *, today=None):
     if hooks_mod.same_resolved_path(pj_path) and pj_path.is_file():
         try:
             pj = json.loads(pj_path.read_text(encoding="utf-8"))
+            if not isinstance(pj, dict):
+                raise ValueError("Invalid journal")
+            phase = pj.get("phase")
             purge_journal = {
                 "file": PURGE_JOURNAL_NAME,
-                "target_id": pj.get("target_id") if isinstance(pj, dict) else None,
-                "phase": pj.get("phase") if isinstance(pj, dict) else None,
-                "recovery": "检测到上次永久清除未正常收尾：核对目标内容后可重新运行 `govern purge` 或 `reindex` 并清理遗留日志。",
+                "target_id": pj.get("target_id") if _is_valid_task_id(pj.get("target_id")) else None,
+                "phase": phase if phase in ("rewriting", "cleaning_runtime", "cleanup_incomplete", "rebuilding") else "unknown",
+                "recovery": (
+                    "请保留清除日志，排除占用或重建故障后，用原任务和选项重新预览并重试原清除命令。"
+                    if isinstance(pj.get("plan"), dict) and pj["plan"].get("format") == 1
+                    else "旧版或异常清除日志缺少恢复清单，请人工核对记忆及缓存，禁止直接覆盖。"
+                ),
             }
         except (OSError, ValueError):
             purge_journal = {
                 "file": PURGE_JOURNAL_NAME,
                 "target_id": None,
                 "phase": "unreadable",
-                "recovery": "检测到损坏的 purge-journal.json，请核对记忆目录后运行 `reindex`。",
+                "recovery": "清除日志损坏，请人工核对记忆及缓存，禁止直接覆盖。",
             }
 
     idx_info = _inspect_index_readonly(project, hooks_mod, today=today) if available else {

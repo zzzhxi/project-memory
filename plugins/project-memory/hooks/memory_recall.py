@@ -218,6 +218,12 @@ def parse_file_tasks(project, hooks_mod, path: Path, rel_path: str, file_date: s
         raw_bytes = path.read_bytes()
     except OSError:
         return []
+    return parse_task_bytes(hooks_mod, raw_bytes, rel_path, file_date, source_rank)
+
+
+def parse_task_bytes(hooks_mod, raw_bytes, rel_path, file_date, source_rank, *, physical=False):
+    """Use one snapshot for task identity and optional physical excision ranges."""
+    id_lines = defaultdict(list)
     text_stream = io.StringIO(raw_bytes.decode("utf-8-sig", errors="replace"), newline=None)
 
     raw_sections = []
@@ -230,6 +236,8 @@ def parse_file_tasks(project, hooks_mod, path: Path, rel_path: str, file_date: s
                 current = ["", None, None, [], []]
                 raw_sections.append(current)
             current[4].append(tmatch.group(1))
+            if physical:
+                id_lines[len(raw_sections) - 1].append(number)
             continue
         heading = hooks_mod.TASK_HEADING.match(line) if kind is None else None
         if heading:
@@ -281,6 +289,12 @@ def parse_file_tasks(project, hooks_mod, path: Path, rel_path: str, file_date: s
             "heading_line": heading_line,
             "body_lines": body_lines,
         })
+        if physical:
+            nums = set(id_lines[order])
+            if heading_num is not None:
+                nums.add(heading_num)
+            nums.update(num for num, _ in body_lines)
+            tasks[-1]["line_nums"] = nums
     return tasks
 
 

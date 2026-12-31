@@ -454,6 +454,8 @@ def _read_existing_generation(db_path):
 def _cleanup_stale_tmp(runtime_dir):
     cutoff = time.time() - 3600
     for tmp in runtime_dir.glob("index-*.tmp*"):
+        if not re.fullmatch(r"index-[0-9a-f]{32}\.tmp(?:-(?:wal|shm|journal))?", tmp.name):
+            continue
         try:
             if tmp.is_file() and not tmp.is_symlink() and tmp.stat().st_mtime < cutoff:
                 tmp.unlink(missing_ok=True)
@@ -461,7 +463,31 @@ def _cleanup_stale_tmp(runtime_dir):
             continue
 
 
+def _serialized_writer(fn):
+    """Serialize index publication and incremental updates with permanent purge."""
+    @wraps(fn)
+    def run(project, hooks_mod, *args, **kwargs):
+        pending = project.runtime / "purge-journal.json"
+        if kwargs.get("readonly"):
+            return None if pending.exists() else fn(project, hooks_mod, *args, **kwargs)
+        if not hooks_mod.same_resolved_path(project.runtime):
+            raise OSError("Unsafe runtime directory")
+        project.ensure_runtime()
+        if pending.exists():
+            raise OSError("永久清除尚未完成，请先运行 doctor。")
+        with hooks_mod.append_lock(project.runtime / ".index.lock"):
+            if pending.exists():
+                raise OSError("永久清除尚未完成，请先运行 doctor。")
+            return fn(project, hooks_mod, *args, **kwargs)
+    return run
+
+
+@_serialized_writer
 def rebuild_index(project, hooks_mod, *, today=None):
+    return _rebuild_index(project, hooks_mod, today=today)
+
+
+def _rebuild_index(project, hooks_mod, *, today=None):
     """Build a fresh generation of index.sqlite3 in a staging file and atomically swap."""
     cap = probe_capabilities()
     if not cap["available"]:
@@ -661,6 +687,13 @@ def _sync_open_connection(conn, project, hooks_mod, live, meta):
 
 
 def sync_if_exists(project, hooks_mod, *, today=None):
+    if not index_path(project).is_file():
+        return False
+    return _sync_existing(project, hooks_mod, today=today)
+
+
+@_serialized_writer
+def _sync_existing(project, hooks_mod, *, today=None):
     """Best-effort incremental sync after append/archive when an index already exists."""
     db_path = index_path(project)
     if not db_path.is_file() or not hooks_mod.same_resolved_path(db_path):
@@ -675,7 +708,7 @@ def sync_if_exists(project, hooks_mod, *, today=None):
         if meta is None:
             conn.close()
             conn = None
-            rebuild_index(project, hooks_mod, today=today)
+            _rebuild_index(project, hooks_mod, today=today)
             return True
         return _sync_open_connection(conn, project, hooks_mod, live, meta)
     finally:
@@ -690,6 +723,7 @@ def _trigram_eligible_needles(needles):
     ]
 
 
+@_serialized_writer
 def search_indexed(project, hooks_mod, terms, since=None):
     """Execute indexed search with consistency sync, returning None to trigger direct fallback."""
     cap = probe_capabilities()
@@ -712,7 +746,7 @@ def search_indexed(project, hooks_mod, terms, since=None):
         ordered_ids = True
         has_null_bytes = False
         if not db_path.is_file():
-            rebuild_index(project, hooks_mod, today=today)
+            _rebuild_index(project, hooks_mod, today=today)
             conn = _open_db(db_path, readonly=True)
             meta = _load_valid_meta(conn)
             has_null_bytes = True if meta is None else meta["has_null_bytes"]
@@ -722,7 +756,7 @@ def search_indexed(project, hooks_mod, terms, since=None):
             if meta is None:
                 conn.close()
                 conn = None
-                rebuild_index(project, hooks_mod, today=today)
+                _rebuild_index(project, hooks_mod, today=today)
                 conn = _open_db(db_path, readonly=True)
                 meta = _load_valid_meta(conn)
                 has_null_bytes = True if meta is None else meta["has_null_bytes"]
@@ -929,6 +963,7 @@ def check_stale_files_readonly(conn, live, meta):
     return {"added": added, "modified": modified, "deleted": deleted}
 
 
+@_serialized_writer
 def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=None, readonly=False):
     """Sync/load task records from index.sqlite3 for recall, using FTS5 narrowing on large corpora."""
     cap = probe_capabilities()
@@ -953,7 +988,7 @@ def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=N
             if stale["added"] or stale["modified"] or stale["deleted"]:
                 return None
         elif not db_path.is_file():
-            rebuild_index(project, hooks_mod, today=today)
+            _rebuild_index(project, hooks_mod, today=today)
             conn = _open_db(db_path, readonly=True)
         else:
             conn = _open_db(db_path)
@@ -961,14 +996,15 @@ def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=N
             if meta is None:
                 conn.close()
                 conn = None
-                rebuild_index(project, hooks_mod, today=today)
+                _rebuild_index(project, hooks_mod, today=today)
                 conn = _open_db(db_path, readonly=True)
             else:
                 _sync_open_connection(conn, project, hooks_mod, live, meta)
 
         total_docs = conn.execute("SELECT COUNT(*) FROM sections").fetchone()[0]
         tri_terms = _trigram_eligible_needles([t.casefold() for t in (fts_terms or [])])
-        # On large corpora (>2000 sections), pre-filter candidates via FTS5 OR union to keep recall fast.
+        # Narrow by FTS, but never truncate before replay filters out
+        # invalidated records and promotes superseded ones.
         if total_docs > 2000 and tri_terms:
             fts_or = " OR ".join('"' + t.replace('"', '""') + '"' for t in dict.fromkeys(tri_terms[:16]))
             where_parts = ["sections_fts MATCH ?"]
@@ -1049,6 +1085,7 @@ def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=N
     return {"tasks": tasks, "total_docs": total_docs}
 
 
+@_serialized_writer
 def load_governance_tasks(project, hooks_mod, *, today=None, readonly=False):
     """Load lightweight governance metadata for all live tasks from index.sqlite3 when available."""
     cap = probe_capabilities()
@@ -1073,7 +1110,7 @@ def load_governance_tasks(project, hooks_mod, *, today=None, readonly=False):
             if stale["added"] or stale["modified"] or stale["deleted"]:
                 return None
         elif not db_path.is_file():
-            rebuild_index(project, hooks_mod, today=today)
+            _rebuild_index(project, hooks_mod, today=today)
             conn = _open_db(db_path, readonly=True)
         else:
             conn = _open_db(db_path)
@@ -1081,7 +1118,7 @@ def load_governance_tasks(project, hooks_mod, *, today=None, readonly=False):
             if meta is None:
                 conn.close()
                 conn = None
-                rebuild_index(project, hooks_mod, today=today)
+                _rebuild_index(project, hooks_mod, today=today)
                 conn = _open_db(db_path, readonly=True)
             else:
                 _sync_open_connection(conn, project, hooks_mod, live, meta)
