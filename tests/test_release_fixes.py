@@ -118,3 +118,19 @@ class ReleaseFixTests(unittest.TestCase):
         self.p.append("# New\nnew content", None)
         self.assertEqual(self.db.read_bytes(), before)
         self.assertEqual(json.loads(self.p.doctor(as_json=True))["git"]["status"], "runtime_exposed")
+
+    def test_synchronized_lock_burst(self):
+        barrier = threading.Barrier(12, timeout=10)
+        completed = []
+
+        def writer(i):
+            barrier.wait()
+            with hooks.append_lock(self.p.memory / ".append.lock"):
+                count = len(completed)
+                time.sleep(0.02)
+                self.assertEqual(len(completed), count)
+                completed.append(i)
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            list(pool.map(writer, range(12)))
+        self.assertCountEqual(completed, range(12))

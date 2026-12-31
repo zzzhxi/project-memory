@@ -286,10 +286,21 @@ def append_lock(path):
         raise OSError("Project Memory lock must be stored inside the memory directory.")
     with path.open("a+b") as file:
         if os.name == "nt":
+            import errno
             import msvcrt
 
             file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+            # LK_LOCK sleeps a full second between attempts. A synchronized
+            # burst can exhaust all attempts even for millisecond writes.
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EDEADLK) or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
             try:
                 yield
             finally:
