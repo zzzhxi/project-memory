@@ -28,6 +28,10 @@ SEARCH_CHAR_LIMIT = 4500
 SEARCH_TASK_LINE_LIMIT = 6
 WALK_TIME_LIMIT = 5
 WALK_ENTRY_LIMIT = 50000
+GIT_TIMEOUT_LIMIT = 4
+SCAN_ALGO_FULL = "full-v2"
+SCAN_ALGO_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,32}")
+REPARSE_POINT_FLAG = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
 ARCHIVE_AFTER = timedelta(days=30)
 TASK_HEADING = re.compile(r"^ {0,3}#{1,2}[ \t]+(\S.*)")
 TITLE_LINE = re.compile(r"^ {0,3}##[ \t]+(\S.*?)[ \t]*$")
@@ -174,12 +178,14 @@ def plugin_version():
     return "未知版本"
 
 
-def git_output(cwd, *args):
+def git_output(cwd, *args, timeout=GIT_TIMEOUT_LIMIT):
     import subprocess
 
+    if timeout is not None and timeout <= 0:
+        return GIT_TIMEOUT
     try:
         return subprocess.run(
-            ["git", *args], cwd=cwd, capture_output=True, timeout=4, check=True,
+            ["git", *args], cwd=cwd, capture_output=True, timeout=timeout, check=True,
             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         ).stdout
     except subprocess.TimeoutExpired:
@@ -480,6 +486,7 @@ class ProjectMemory:
         self.memory = self.base / "memory"
         self.runtime = self.base / ".hook-state"
         self._last_scan_mode = None
+        self._last_scan_algo = None
 
     def available(self):
         home = home_directory()
@@ -559,23 +566,25 @@ class ProjectMemory:
         except OSError:
             return
 
-    def task_titles(self, path):
+    @staticmethod
+    def _parse_log_metadata_from_code_lines(code_lines):
         titles = []
-        for line, kind in self.scan_lines(path):
-            match = TITLE_LINE.match(line) if kind is None else None
-            # Older entries may carry only a time; they say nothing about the task.
-            if match and not BARE_TIME.fullmatch(match.group(1)):
-                titles.append(normalize_title(match.group(1)))
-        return titles
-
-    def _todo_events(self, path):
+        events = []
+        has_receipt = False
         title = ""
-        for line, kind in self.scan_lines(path):
+        for line, kind in code_lines:
             if kind is not None:
+                continue
+            if not has_receipt and RECEIPT_COMMENT.fullmatch(line):
+                has_receipt = True
                 continue
             if heading := TITLE_LINE.match(line):
                 raw_title = normalize_title(heading.group(1))
-                title = "" if BARE_TIME.fullmatch(raw_title) else raw_title
+                if BARE_TIME.fullmatch(raw_title):
+                    title = ""
+                else:
+                    title = raw_title
+                    titles.append(raw_title)
                 continue
             if not (match := OPEN_ITEM.match(line)):
                 continue
@@ -590,9 +599,27 @@ class ProjectMemory:
             if text:
                 opening = match.group("label") == "待办"
                 ref = None if opening else TODO_ID_REF.match(text)
-                yield opening, title, text, ref.group(1).lower() if ref else None
+                events.append((opening, title, text, ref.group(1).lower() if ref else None))
+        return titles, events, has_receipt
 
-    def _extend_todo_history(self, sources, events, today):
+    def _parse_log_metadata(self, path):
+        return self._parse_log_metadata_from_code_lines(self.scan_lines(path))
+
+    def _get_log_metadata(self, path, parsed=None):
+        if parsed is not None and path in parsed:
+            return parsed[path]
+        meta = self._parse_log_metadata(path)
+        if parsed is not None:
+            parsed[path] = meta
+        return meta
+
+    def task_titles(self, path):
+        return self._parse_log_metadata(path)[0]
+
+    def _todo_events(self, path):
+        yield from self._parse_log_metadata(path)[1]
+
+    def _extend_todo_history(self, sources, events, today, parsed=None):
         # Replay each ID against its own day's window. Earlier references can
         # extend the required history, including logs moved since that day.
         archive = self.memory / "archive"
@@ -604,18 +631,18 @@ class ProjectMemory:
             if day not in events:
                 if reference_day is None or reference_day - day > ARCHIVE_AFTER:
                     continue
-                events[day] = list(self._todo_events(sources[day]))
+                events[day] = list(self._get_log_metadata(sources[day], parsed)[1])
             if any(ref for *_, ref in events[day]):
                 reference_day = day
 
-    def _collect_open_items(self, logs, today=None, *, apply_cutoff=True):
+    def _collect_open_items(self, logs, today=None, *, apply_cutoff=True, parsed=None):
         today = today or date.today()
         sources = dict(logs)
         visible = {day for day in sources if not apply_cutoff or day >= today - ARCHIVE_AFTER}
-        events = {day: list(self._todo_events(sources[day])) for day in visible}
+        events = {day: list(self._get_log_metadata(sources[day], parsed)[1]) for day in visible}
         has_refs = any(ref for entries in events.values() for *_, ref in entries)
         if has_refs:
-            self._extend_todo_history(sources, events, today)
+            self._extend_todo_history(sources, events, today, parsed=parsed)
         items = {}
         buckets = defaultdict(dict)
         for day in sorted(events):
@@ -642,11 +669,11 @@ class ProjectMemory:
                         del buckets[todo_digest(key)[:6]][key]
         return {key: item for key, item in reversed(items.items()) if item[0] in visible}
 
-    def open_items(self, logs, today=None):
-        return list(self._collect_open_items(logs, today).values())
+    def open_items(self, logs, today=None, *, parsed=None):
+        return list(self._collect_open_items(logs, today, parsed=parsed).values())
 
-    def open_items_with_ids(self, logs, today=None, *, apply_cutoff=True):
-        items = self._collect_open_items(logs, today, apply_cutoff=apply_cutoff)
+    def open_items_with_ids(self, logs, today=None, *, apply_cutoff=True, parsed=None):
+        items = self._collect_open_items(logs, today, apply_cutoff=apply_cutoff, parsed=parsed)
         ids = assign_todo_ids(items)
         return [(ids[key], *item) for key, item in items.items()]
 
@@ -667,11 +694,12 @@ class ProjectMemory:
             facts.append(f"日期日志 {len(logs)} 篇，最近 {logs[0][0]}")
         if summary_len > SUMMARY_LIMIT:
             facts.append(f"长期笔记超限（{summary_len}/{SUMMARY_LIMIT} 字）")
-        if items := self.open_items(logs, today):
+        parsed = {}
+        if items := self.open_items(logs, today, parsed=parsed):
             facts.append(f"未完成事项 {len(items)} 项")
         recent = []
         for log_date, path in logs[:5]:
-            for title in reversed(self.task_titles(path)):
+            for title in reversed(self._get_log_metadata(path, parsed)[0]):
                 recent.append(f"{log_date} {clip(title, 60)}")
                 if len(recent) == RECENT_TITLE_LIMIT:
                     break
@@ -683,7 +711,19 @@ class ProjectMemory:
         return text
 
     @staticmethod
-    def preview_detail(path, limit):
+    def _read_bounded_lines(path, max_bytes=1_048_576):
+        try:
+            if path.stat().st_size > max_bytes:
+                return None
+            with path.open(encoding="utf-8-sig", errors="replace") as source:
+                return source.readlines()
+        except OSError:
+            return []
+
+    @classmethod
+    def preview_detail(cls, path, limit, *, raw_lines=None):
+        if raw_lines is not None:
+            return daily_preview_with_omitted(raw_lines, limit)
         try:
             with path.open(encoding="utf-8-sig", errors="replace") as source:
                 return daily_preview_with_omitted(source, limit)
@@ -694,17 +734,33 @@ class ProjectMemory:
     def preview(cls, path, limit):
         return cls.preview_detail(path, limit)[0]
 
-    def recent_previews_detail(self, paths):
+    def recent_previews_detail(self, paths, *, parsed=None):
+        cached_lines = {}
+        for path in paths:
+            raw = self._read_bounded_lines(path)
+            if raw is not None:
+                cached_lines[path] = raw
+                if parsed is not None and path not in parsed:
+                    parsed[path] = self._parse_log_metadata_from_code_lines(code_aware_lines(raw))
         if len(paths) < 2:
-            return [(path, *self.preview_detail(path, DAILY_CONTEXT_LIMIT)) for path in paths]
+            return [
+                (path, *self.preview_detail(path, DAILY_CONTEXT_LIMIT, raw_lines=cached_lines.get(path)))
+                for path in paths
+            ]
         # Two logs share one budget, with newest always having first claim on unused budget.
         # Only spill newest's surplus to older when newest fits verbatim without truncation.
         total = 2 * DAILY_CONTEXT_LIMIT
         newest, older = paths
-        older_text, older_truncated, older_omitted = self.preview_detail(older, DAILY_CONTEXT_LIMIT)
-        newest_text, newest_truncated, newest_omitted = self.preview_detail(newest, total - len(older_text))
+        older_text, older_truncated, older_omitted = self.preview_detail(
+            older, DAILY_CONTEXT_LIMIT, raw_lines=cached_lines.get(older)
+        )
+        newest_text, newest_truncated, newest_omitted = self.preview_detail(
+            newest, total - len(older_text), raw_lines=cached_lines.get(newest)
+        )
         if not newest_truncated and older_truncated and total - len(newest_text) > DAILY_CONTEXT_LIMIT:
-            older_text, older_truncated, older_omitted = self.preview_detail(older, total - len(newest_text))
+            older_text, older_truncated, older_omitted = self.preview_detail(
+                older, total - len(newest_text), raw_lines=cached_lines.get(older)
+            )
         return [
             (newest, newest_text, newest_truncated, newest_omitted),
             (older, older_text, older_truncated, older_omitted),
@@ -726,22 +782,23 @@ class ProjectMemory:
                 text = truncate_on_line_boundary(text, SUMMARY_LIMIT) + "\n" + SUMMARY_TRUNCATION
             if text:
                 parts.append(f"### MEMORY.md\n{text}")
+        parsed = {}
         recent_logs = logs[:2]
         older = []
         for (log_date, _), (path, text, _, omitted) in zip(
-            recent_logs, self.recent_previews_detail([path for _, path in recent_logs])
+            recent_logs, self.recent_previews_detail([path for _, path in recent_logs], parsed=parsed)
         ):
             if text:
                 parts.append(f"### {path.name}\n{text}")
             older.extend(f"- {log_date} {clip(title, 80)}" for title in omitted)
         for log_date, path in logs[2:5]:
-            older.extend(f"- {log_date} {clip(title, 80)}" for title in reversed(self.task_titles(path)))
+            older.extend(f"- {log_date} {clip(title, 80)}" for title in reversed(self._get_log_metadata(path, parsed)[0]))
         if older:
             shown = older[:OLDER_TITLE_LIMIT]
             if len(older) > OLDER_TITLE_LIMIT:
                 shown.append(f"- 另有 {len(older) - OLDER_TITLE_LIMIT} 条更早任务标题未显示，可用 search 检索。")
             parts.append("### 更早任务标题\n" + "\n".join(shown))
-        if items := self.open_items_with_ids(logs, today):
+        if items := self.open_items_with_ids(logs, today, parsed=parsed):
             lines = [
                 f"- [{item_id}] {log_date} {clip(title, 40)}：{clip(text, 160)}"
                 if title else f"- [{item_id}] {log_date}：{clip(text, 160)}"
@@ -783,11 +840,7 @@ class ProjectMemory:
         files.extend(self.journal_files(date.today(), since))
         return files
 
-    def journal_files(self, today, since=None):
-        yield from (
-            path for log_date, path in sorted(self.dated_logs(today), reverse=True)
-            if since is None or log_date >= since
-        )
+    def archive_files(self, since=None):
         archive = self.memory / "archive"
         if archive.is_dir() and same_resolved_path(archive):
             for path in sorted(archive.glob("*.md"), reverse=True):
@@ -800,6 +853,13 @@ class ProjectMemory:
                     except ValueError:
                         pass
                 yield path
+
+    def journal_files(self, today, since=None):
+        yield from (
+            path for log_date, path in sorted(self.dated_logs(today), reverse=True)
+            if since is None or log_date >= since
+        )
+        yield from self.archive_files(since)
 
     def _parse_search_sections(self, path):
         sections = []
@@ -1032,103 +1092,338 @@ class ProjectMemory:
             lines.append(f"日期日志：{len(logs)} 篇（{logs[0][0]} 至 {logs[-1][0]}）{note}")
         else:
             lines.append("日期日志：无")
-        archived = [path for path in self.memory_files() if path.parent.name == "archive"]
+        archived = list(self.archive_files())
         lines.append(f"归档：{len(archived)} 篇")
+        parsed = {}
+        open_list = self.open_items(logs, today, parsed=parsed)
         receipt_log = next(
             (path.name for _, path in reversed(logs[-5:])
-             if any(kind is None and RECEIPT_COMMENT.fullmatch(line) for line, kind in self.scan_lines(path))),
+             if self._get_log_metadata(path, parsed)[2]),
             None,
         )
         lines.append(
             f"最近带回执的记录：{receipt_log}" if receipt_log
             else "最近带回执的记录：未发现（近 5 篇日志均无，可检查 Hook 是否已信任或启用）"
         )
-        lines.append(f"未完成事项：{len(self.open_items(logs, today))} 项")
+        lines.append(f"未完成事项：{len(open_list)} 项")
         lines.append(self.git_status())
         return "\n".join(lines)
 
-    def scanned_paths(self, deadline=None, entry_limit=None):
+    @staticmethod
+    def _dir_is_safe(abs_dir, info=None):
+        """Fast check that a direct child of an already-verified directory is not a link/junction."""
+        if info is None:
+            try:
+                info = os.lstat(abs_dir)
+            except OSError:
+                return False
+        if not stat.S_ISDIR(info.st_mode):
+            return False
+        if os.name == "nt":
+            attrs = getattr(info, "st_file_attributes", None)
+            if attrs is not None and REPARSE_POINT_FLAG and (attrs & REPARSE_POINT_FLAG) == 0:
+                return True
+            return same_resolved_path(Path(abs_dir))
+        if not stat.S_ISLNK(info.st_mode):
+            return True
+        return same_resolved_path(Path(abs_dir))
+
+    @staticmethod
+    def _is_excluded_rel(relative):
+        norm = relative.lower() if os.name == "nt" else relative
+        return (
+            norm == ".workbuddy/memory"
+            or norm.startswith(".workbuddy/memory/")
+            or norm == ".workbuddy/.hook-state"
+            or norm.startswith(".workbuddy/.hook-state/")
+        )
+
+    def scanned_paths(self, deadline=None, entry_limit=None, *, timings=None):
         limit = WALK_ENTRY_LIMIT if entry_limit is None else entry_limit
         ignored = {".git", ".venv", "node_modules"} | CACHE_DIRS
-        pending = [self.root]
+        pending = [(str(self.root), "")]
         seen = 0
+        listing_s = 0.0
+        filter_s = 0.0
+        dir_s = 0.0
+        stat_s = 0.0
         while pending:
             if deadline is not None and time.monotonic() > deadline:
                 raise TimeoutError("Workspace directory walk exceeded time limit.")
-            directory = pending.pop()
+            directory, rel_prefix = pending.pop()
+            t_scan = time.perf_counter() if timings is not None else 0.0
             try:
                 with os.scandir(directory) as scanner:
-                    entries = list(scanner)
+                    for entry in scanner:
+                        if timings is not None:
+                            now_t = time.perf_counter()
+                            listing_s += now_t - t_scan
+                        seen += 1
+                        if seen > limit or (deadline is not None and (seen & 255) == 0 and time.monotonic() > deadline):
+                            raise TimeoutError("Workspace directory walk exceeded limit.")
+                        t_flt = time.perf_counter() if timings is not None else 0.0
+                        name = entry.name
+                        relative = f"{rel_prefix}/{name}" if rel_prefix else name
+                        try:
+                            is_dir = entry.is_dir(follow_symlinks=False)
+                        except OSError:
+                            if timings is not None:
+                                t_scan = time.perf_counter()
+                                filter_s += t_scan - t_flt
+                            continue
+                        if is_dir:
+                            skip = name in ignored or self._is_excluded_rel(relative)
+                            if timings is not None:
+                                now_t = time.perf_counter()
+                                filter_s += now_t - t_flt
+                            if skip:
+                                if timings is not None:
+                                    t_scan = time.perf_counter()
+                                continue
+                            t_dir = time.perf_counter() if timings is not None else 0.0
+                            try:
+                                dinfo = entry.stat(follow_symlinks=False)
+                            except OSError:
+                                dinfo = None
+                            safe = self._dir_is_safe(entry.path, dinfo)
+                            if timings is not None:
+                                t_scan = time.perf_counter()
+                                dir_s += t_scan - t_dir
+                            if safe:
+                                pending.append((entry.path, relative))
+                            continue
+                        skip_file = self._is_excluded_rel(relative)
+                        if timings is not None:
+                            now_t = time.perf_counter()
+                            filter_s += now_t - t_flt
+                        if skip_file:
+                            if timings is not None:
+                                t_scan = time.perf_counter()
+                            continue
+                        t_st = time.perf_counter() if timings is not None else 0.0
+                        try:
+                            if entry.is_file(follow_symlinks=False):
+                                info = entry.stat(follow_symlinks=False)
+                            else:
+                                info = None
+                        except OSError:
+                            info = None
+                        if timings is not None:
+                            t_scan = time.perf_counter()
+                            stat_s += t_scan - t_st
+                        if info is not None and stat.S_ISREG(info.st_mode):
+                            yield relative, entry.path, info
+            except TimeoutError:
+                raise
             except OSError:
                 continue
-            for entry in entries:
-                seen += 1
-                if seen > limit or (deadline is not None and (seen & 255) == 0 and time.monotonic() > deadline):
-                    raise TimeoutError("Workspace directory walk exceeded limit.")
-                path = Path(entry.path)
-                try:
-                    is_dir = entry.is_dir(follow_symlinks=False)
-                except OSError:
-                    continue
-                if is_dir:
-                    if entry.name in ignored or path in (self.memory, self.runtime):
-                        continue
-                    if not same_resolved_path(path):
-                        continue
-                    pending.append(path)
-                    continue
-                try:
-                    if entry.is_file(follow_symlinks=False):
-                        info = entry.stat(follow_symlinks=False)
-                        relative = os.path.relpath(path, self.root).replace(os.sep, "/")
-                        yield relative, path, info
-                except OSError:
-                    continue
+        if timings is not None:
+            timings["listing"] = listing_s * 1000.0
+            timings["path_filter"] = filter_s * 1000.0
+            timings["dir_check"] = dir_s * 1000.0
+            timings["file_stat"] = stat_s * 1000.0
 
-    def fingerprint(self):
+    def _scan_fingerprint(self, *, profile=False):
         self._last_scan_mode = None
-        listing = git_output(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
+        self._last_scan_algo = None
+        stages = {
+            "git_probe": 0.0,
+            "listing": 0.0,
+            "path_filter": 0.0,
+            "dir_check": 0.0,
+            "file_stat": 0.0,
+            "sort_digest": 0.0,
+        } if profile else None
+
+        deadline = time.monotonic() + WALK_TIME_LIMIT
+        remaining_git = min(GIT_TIMEOUT_LIMIT, deadline - time.monotonic())
+        if remaining_git <= 0:
+            return (None, stages) if profile else None
+
+        t0 = time.perf_counter() if profile else 0.0
+        listing = git_output(
+            self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".",
+            timeout=remaining_git,
+        )
+        if profile:
+            stages["listing"] = (time.perf_counter() - t0) * 1000.0
         if listing is GIT_TIMEOUT:
-            return None
+            return (None, stages) if profile else None
+        if time.monotonic() > deadline:
+            return (None, stages) if profile else None
+
+        rows = []
         if listing is not None:
             mode = "git"
-            candidates = (
-                (os.fsdecode(name).replace(os.sep, "/"), self.root / os.fsdecode(name), None)
-                for name in set(listing.split(b"\0")) - {b""}
-            )
+            root_str = str(self.root)
+            dir_cache = {"": root_str}
+            dir_s = 0.0
+            filter_s = 0.0
+            stat_s = 0.0
+
+            def check_dir(parent_rel):
+                nonlocal dir_s
+                if parent_rel in dir_cache:
+                    return dir_cache[parent_rel]
+                upper_rel, _, part = parent_rel.rpartition("/")
+                if part in ("", ".", "..") or part in CACHE_DIRS or self._is_excluded_rel(parent_rel):
+                    dir_cache[parent_rel] = None
+                    return None
+                upper_abs = check_dir(upper_rel)
+                if upper_abs is None:
+                    dir_cache[parent_rel] = None
+                    return None
+                abs_dir = os.path.join(upper_abs, part)
+                t_d = time.perf_counter() if profile else 0.0
+                safe = self._dir_is_safe(abs_dir)
+                if profile:
+                    dir_s += time.perf_counter() - t_d
+                result = abs_dir if safe else None
+                dir_cache[parent_rel] = result
+                return result
+
+            raw_names = set(listing.split(b"\0"))
+            raw_names.discard(b"")
+            by_dir = defaultdict(list)
+            for idx, raw_name in enumerate(raw_names):
+                if (idx & 255) == 0 and idx > 0 and time.monotonic() > deadline:
+                    return (None, stages) if profile else None
+                t_f = time.perf_counter() if profile else 0.0
+                decoded = os.fsdecode(raw_name)
+                relative = decoded.replace("\\", "/") if os.sep == "\\" and "\\" in decoded else decoded
+                if self._is_excluded_rel(relative):
+                    if profile:
+                        filter_s += time.perf_counter() - t_f
+                    continue
+                parent_rel, sep, filename = relative.rpartition("/")
+                if profile:
+                    filter_s += time.perf_counter() - t_f
+                if sep:
+                    parent_abs = dir_cache.get(parent_rel, False)
+                    if parent_abs is False:
+                        parent_abs = check_dir(parent_rel)
+                    if parent_abs is None:
+                        continue
+                else:
+                    parent_abs = root_str
+                by_dir[parent_abs].append((filename, relative))
+
+            nt_casefold = os.name == "nt"
+            scanned_dirs = 0
+            for parent_abs, wanted_items in by_dir.items():
+                scanned_dirs += 1
+                if (scanned_dirs & 63) == 0 and time.monotonic() > deadline:
+                    return (None, stages) if profile else None
+                t_s = time.perf_counter() if profile else 0.0
+                if len(wanted_items) == 1:
+                    filename, relative = wanted_items[0]
+                    try:
+                        info = os.lstat(os.path.join(parent_abs, filename))
+                        if stat.S_ISREG(info.st_mode):
+                            rows.append((relative, info.st_size, info.st_mtime_ns))
+                    except OSError:
+                        pass
+                    if profile:
+                        stat_s += time.perf_counter() - t_s
+                    continue
+                if nt_casefold:
+                    wanted_map = {fn.lower(): (fn, rel) for fn, rel in wanted_items}
+                    if len(wanted_map) != len(wanted_items):
+                        for item_idx, (filename, relative) in enumerate(wanted_items):
+                            if (item_idx & 255) == 0 and item_idx > 0 and time.monotonic() > deadline:
+                                return (None, stages) if profile else None
+                            try:
+                                info = os.lstat(os.path.join(parent_abs, filename))
+                                if stat.S_ISREG(info.st_mode):
+                                    rows.append((relative, info.st_size, info.st_mtime_ns))
+                            except OSError:
+                                pass
+                        if profile:
+                            stat_s += time.perf_counter() - t_s
+                        continue
+                else:
+                    wanted_map = {fn: (fn, rel) for fn, rel in wanted_items}
+                remaining = len(wanted_map)
+                try:
+                    with os.scandir(parent_abs) as scanner:
+                        for entry_idx, entry in enumerate(scanner):
+                            if (entry_idx & 255) == 0 and entry_idx > 0 and time.monotonic() > deadline:
+                                return (None, stages) if profile else None
+                            key = entry.name.lower() if nt_casefold else entry.name
+                            matched = wanted_map.pop(key, None)
+                            if matched is None:
+                                continue
+                            _, relative = matched
+                            try:
+                                info = entry.stat(follow_symlinks=False)
+                                if stat.S_ISREG(info.st_mode):
+                                    rows.append((relative, info.st_size, info.st_mtime_ns))
+                            except OSError:
+                                pass
+                            remaining -= 1
+                            if remaining == 0:
+                                break
+                except OSError:
+                    pass
+                # Fall back to OS lstat for any unmatched names (e.g. macOS NFC/NFD or NTFS case edge).
+                if wanted_map:
+                    for rem_idx, (filename, relative) in enumerate(wanted_map.values()):
+                        if (rem_idx & 255) == 0 and rem_idx > 0 and time.monotonic() > deadline:
+                            return (None, stages) if profile else None
+                        try:
+                            info = os.lstat(os.path.join(parent_abs, filename))
+                            if stat.S_ISREG(info.st_mode):
+                                rows.append((relative, info.st_size, info.st_mtime_ns))
+                        except OSError:
+                            pass
+                if profile:
+                    stat_s += time.perf_counter() - t_s
+
+            if profile:
+                stages["path_filter"] = filter_s * 1000.0
+                stages["dir_check"] = dir_s * 1000.0
+                stages["file_stat"] = stat_s * 1000.0
         else:
             mode = "walk"
-            deadline = time.monotonic() + WALK_TIME_LIMIT
-            candidates = self.scanned_paths(deadline=deadline)
+            try:
+                for relative, _, info in self.scanned_paths(deadline=deadline, timings=stages):
+                    rows.append((relative, info.st_size, info.st_mtime_ns))
+            except TimeoutError:
+                return (None, stages) if profile else None
+
+        if time.monotonic() > deadline:
+            return (None, stages) if profile else None
+
+        t_sd = time.perf_counter() if profile else 0.0
+        rows.sort(key=lambda row: row[0])
         digest = sha256()
-        rows = []
-        directories = {self.root: True}
-        try:
-            for relative, path, info in candidates:
-                if mode == "git" and any(part in CACHE_DIRS for part in relative.split("/")[:-1]):
-                    continue
-                if path.is_relative_to(self.memory) or path.is_relative_to(self.runtime):
-                    continue
-                if info is None:
-                    # Git can still list indexed files below a directory replaced by a link.
-                    parent = path.parent
-                    if parent not in directories:
-                        directories[parent] = same_resolved_path(parent)
-                    if not directories[parent]:
-                        continue
-                    try:
-                        info = path.lstat()
-                    except OSError:
-                        continue
-                if stat.S_ISREG(info.st_mode):
-                    rows.append((path, relative, info))
-        except TimeoutError:
-            return None
-        for _, relative, info in sorted(rows, key=lambda row: row[0]):
-            metadata = (relative, info.st_size, info.st_mtime_ns)
-            digest.update(json.dumps(metadata).encode("ascii"))
+        for idx, (relative, size, mtime_ns) in enumerate(rows):
+            if (idx & 1023) == 0 and idx > 0 and time.monotonic() > deadline:
+                return (None, stages) if profile else None
+            digest.update(f"{relative}\0{size}\0{mtime_ns}\n".encode("utf-8", "surrogatepass"))
+        value = digest.hexdigest()
+        if profile:
+            stages["sort_digest"] = (time.perf_counter() - t_sd) * 1000.0
+
         self._last_scan_mode = mode
-        return digest.hexdigest()
+        self._last_scan_algo = SCAN_ALGO_FULL
+        return (value, stages) if profile else value
+
+    def fingerprint(self):
+        return self._scan_fingerprint(profile=False)
+
+    def fingerprint_profile(self):
+        t_probe = time.perf_counter()
+        _ = workspace_root(self.workspace)
+        probe_ms = (time.perf_counter() - t_probe) * 1000.0
+        value, stages = self._scan_fingerprint(profile=True)
+        stages["git_probe"] = probe_ms
+        return {
+            "fingerprint": value,
+            "scan_mode": self._last_scan_mode,
+            "scan_algo": self._last_scan_algo,
+            "stages": stages,
+        }
 
     def existing_entry(self, receipt, today):
         import io
@@ -1220,7 +1515,7 @@ class ProjectMemory:
         self.ensure_runtime()
         # Reserve this turn before the slow scan. A replay must keep the first
         # snapshot, and a superseded scan must never recreate a finished turn.
-        reservation = {"receipt": receipt, "before": None, "mode": None, "step": step}
+        reservation = {"receipt": receipt, "before": None, "mode": None, "algo": None, "step": step}
         lock = self.runtime / ".turn.lock"
         with append_lock(lock):
             self.prune_state()
@@ -1237,7 +1532,7 @@ class ProjectMemory:
             return
         with append_lock(lock):
             if self.read_state(state) == reservation:
-                baseline = dict(reservation, before=before, mode=self._last_scan_mode)
+                baseline = dict(reservation, before=before, mode=self._last_scan_mode, algo=self._last_scan_algo)
                 self.save_turn(state, baseline, recoverable)
 
     @staticmethod
@@ -1304,6 +1599,9 @@ class ProjectMemory:
         mode = baseline.get("mode")
         if mode is not None and mode not in ("git", "walk"):
             return None
+        algo = baseline.get("algo")
+        if algo is not None and (not isinstance(algo, str) or not SCAN_ALGO_PATTERN.fullmatch(algo)):
+            return None
         return baseline
 
     def finish_turn(self, state, baseline, can_continue, *, retain_on_continue=False):
@@ -1316,13 +1614,21 @@ class ProjectMemory:
             and not self.existing_entry(receipt, date.today())
         ):
             self._last_scan_mode = None
+            self._last_scan_algo = None
             after = self.fingerprint()
             expected_mode = baseline.get("mode")
             current_mode = self._last_scan_mode
             mode_compatible = expected_mode is None or current_mode is None or expected_mode == current_mode
-            if after is None or not mode_compatible:
-                self.record_error("StopScan", "ScanLimit" if after is None else "ScanModeChanged")
-            needs_log = after is not None and mode_compatible and before != after
+            expected_algo = baseline.get("algo")
+            current_algo = self._last_scan_algo
+            algo_compatible = expected_algo == current_algo
+            if after is None:
+                self.record_error("StopScan", "ScanLimit")
+            elif not mode_compatible:
+                self.record_error("StopScan", "ScanModeChanged")
+            elif not algo_compatible:
+                self.record_error("StopScan", "ScanAlgoChanged")
+            needs_log = after is not None and mode_compatible and algo_compatible and before != after
             if needs_log and self.existing_entry(receipt, date.today()):
                 # An active append may have completed during a slow scan.
                 needs_log = False

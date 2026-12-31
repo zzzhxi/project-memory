@@ -24,15 +24,15 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 桌面端通过 **Customizations → Hooks** 查看。也可以通过 `agy plugin install ./plugins/project-memory` 安装同一个原生插件包，但包根 `plugins/project-memory/hooks.json` 直接调用 `python ./hooks/project_memory.py`，要求全局 `PATH` 中存在可用的 `python` 命令；使用 Conda、虚拟环境或未将 `python` 加入 `PATH` 时，优先使用 `python install.py antigravity`（安装器会把当前 Python 解释器和脚本的绝对路径写入 `~/.gemini/config/hooks.json`）。每个 Antigravity 配置只选一种安装方式。
 
-### 从 0.7.0 或 0.8.0 升级到 0.8.1
+### 从 0.8.0 或 0.8.1 升级到 0.8.2
 
-0.8.1 修复归档后重复追加、示例回执误判、Git 忽略状态误报和回合基线覆盖问题。Windows 的长状态路径使用扩展路径格式。双端新增本地异常诊断，无需新增依赖或迁移记忆。
+0.8.2 优化了大仓库扫描性能：引入统一单调时钟截止时间（覆盖 Git 子进程与全部扫描/排序阶段）、非 Git 流式目录遍历、父目录链接校验复用和按目录复用 `scandir` 元数据，消除单次命令内重复打开日志与解析待办/标题，并在回合状态中记录扫描算法版本以安全兼容跨版本在途状态。无需新增依赖或迁移记忆。
 
 在插件仓库运行 `git pull --ff-only`，再执行对应客户端的安装命令。只用 Codex 时运行 `python install.py codex` 即可。现有 Markdown 记忆无需迁移。两个客户端共用记忆目录，插件程序各自更新。
 
 升级前先处理旧会话尚未写入的草稿。更新后新开本地聊天，旧聊天里保存的命令可能仍指向旧版缓存。请勿把旧稿交给新一轮的 `draft` 命令。
 
-在新聊天中，把开局读取命令中的 `read` 换成 `status`，保留脚本路径和 `--workspace` 参数。首行应显示 `Project Memory 0.8.1`。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
+在新聊天中，把开局读取命令中的 `read` 换成 `status`，保留脚本路径和 `--workspace` 参数。首行应显示 `Project Memory 0.8.2`。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
 
 ## 工作区行为
 
@@ -72,7 +72,7 @@ Git 扫描和目录遍历都跳过 `__pycache__`、`.pytest_cache`、`.mypy_cach
 
 Windows 下，当工作区加上状态文件名或备份后达到 260 个 UTF-16 代码单元时，插件内部使用扩展路径，保留原工作区参数。请原样使用 `draft` 返回的命令，包括草稿路径的 `\\?\` 前缀。
 
-在有效工作区内，Hook 处理异常、基线或结束扫描超限（`ScanLimit`）、扫描方式变化（`ScanModeChanged`）时，插件会尝试将最近一次诊断覆盖写入 `.workbuddy/.hook-state/last-error.txt`。运行 `status` 查看时间、阶段或事件名、异常类型及可用的错误码。文件不保存提示词、会话标识、路径、异常消息或正文。此记录是历史信息，成功后仍保留。工作区不可写、事件无效或项目已暂停时，可能没有诊断记录。
+在有效工作区内，Hook 处理异常、基线或结束扫描超限（`ScanLimit`）、扫描方式变化（`ScanModeChanged`）或扫描算法版本变化（`ScanAlgoChanged`）时，插件会尝试将最近一次诊断覆盖写入 `.workbuddy/.hook-state/last-error.txt`。运行 `status` 查看时间、阶段或事件名、异常类型及可用的错误码。文件不保存提示词、会话标识、路径、异常消息或正文。此记录是历史信息，成功后仍保留。工作区不可写、事件无效或项目已暂停时，可能没有诊断记录。
 
 长期约定保存在 `.workbuddy/memory/MEMORY.md`。用户要求记住或更正稳定约定，或主要子系统架构、部署边界、外部契约与持久文档入口确立或变更时，助手创建或原地更新长期笔记，并在当天记录这次变更。长期笔记控制在 3000 字符内，超出时 `read` 按行边界截断（仅当单行超过 3000 字符时回退按字符截断）并附截断提示，同时开局概况与 `status` 都会提示超限；已有 `AGENTS.md`、`README.md` 等项目文档时，不重复摘抄，只留下相对路径和查阅用途。
 

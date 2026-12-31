@@ -2246,14 +2246,14 @@ class ProjectMemoryHooks(unittest.TestCase):
             self.assertTrue(symlink_target.exists())
 
     def test_actionable_hints_concise_policy_and_matching_release_manifests(self):
-        # Manifests match 0.8.1 and match plugin_version().
+        # Manifests match 0.8.2 and match plugin_version().
         codex_manifest = json.loads((PACKAGE / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
         ag_manifest = json.loads((PACKAGE / ".antigravity-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(codex_manifest["version"], "0.8.1")
-        self.assertEqual(ag_manifest["version"], "0.8.1")
-        self.assertEqual(hooks.plugin_version(), "0.8.1")
+        self.assertEqual(codex_manifest["version"], "0.8.2")
+        self.assertEqual(ag_manifest["version"], "0.8.2")
+        self.assertEqual(hooks.plugin_version(), "0.8.2")
 
-        # memory-policy.md stays concise and encodes core 0.8.1 rules.
+        # memory-policy.md stays concise and encodes core 0.8.2 rules.
         policy = (PACKAGE / "hooks" / "memory-policy.md").read_text(encoding="utf-8").strip()
         self.assertLessEqual(len(policy), 300)
         for phrase in (
@@ -2288,7 +2288,7 @@ class ProjectMemoryHooks(unittest.TestCase):
             [sys.executable, str(SCRIPT), "status", "--workspace", str(self.workspace)],
             cwd=self.child, capture_output=True, encoding="utf-8", check=True,
         ).stdout
-        self.assertIn("Project Memory 0.8.1", status_out)
+        self.assertIn("Project Memory 0.8.2", status_out)
         self.assertIn("仅在本机保留时请在根 .gitignore 手动加入 `.workbuddy/memory/`", status_out)
         self.assertFalse((self.workspace / ".gitignore").exists())
 
@@ -2403,6 +2403,247 @@ class ProjectMemoryHooks(unittest.TestCase):
             with_title,
             "## 16:00 主任务标题\n\n- 完成一\n\n### 任务二\n\n- 完成二",
         )
+
+    def test_fingerprint_deadline_propagates_to_git_aborts_mid_scan_and_streams_scandir(self):
+        self.git("init", "-q")
+        for i in range(600):
+            (self.workspace / f"f_{i:04d}.txt").write_bytes(b"ok\n")
+        self.git("add", "-A")
+        project = hooks.ProjectMemory(self.workspace)
+
+        # 1. Remaining time is passed to git_output; expired budget fails open without spawning git.
+        seen_timeouts = []
+        real_git_output = hooks.git_output
+
+        def spy_git_output(cwd, *args, **kwargs):
+            seen_timeouts.append(kwargs.get("timeout"))
+            return real_git_output(cwd, *args, **kwargs)
+
+        with patch.object(hooks, "git_output", side_effect=spy_git_output):
+            self.assertIsNotNone(project.fingerprint())
+        self.assertTrue(seen_timeouts and seen_timeouts[0] is not None and 0 < seen_timeouts[0] <= 4)
+
+        with patch.object(hooks, "WALK_TIME_LIMIT", -1):
+            self.assertIsNone(project.fingerprint())
+
+        # 2. Deadline expiring mid-scan after git ls-files must abort cleanly (never return partial hash).
+        ticks = iter([100.0, 100.1, 100.2, 200.0, 200.0, 200.0])
+
+        def fake_monotonic():
+            return next(ticks, 200.0)
+
+        with patch.object(hooks.time, "monotonic", side_effect=fake_monotonic):
+            self.assertIsNone(project.fingerprint())
+
+        # 3. Non-Git scandir streams entries and stops immediately at WALK_ENTRY_LIMIT without materializing all entries.
+        walk_root = self.root / "stream_ws"
+        walk_root.mkdir()
+        walk_project = hooks.ProjectMemory(walk_root)
+        yielded = 0
+
+        class FakeEntry:
+            def __init__(self, idx):
+                self.name = f"e_{idx}.txt"
+                self.path = str(walk_root / self.name)
+
+            def is_dir(self, follow_symlinks=False):
+                return False
+
+            def is_file(self, follow_symlinks=False):
+                return True
+
+            def stat(self, follow_symlinks=False):
+                raise FileNotFoundError
+
+        class LazyScanner:
+            def __enter__(self):
+                return self._gen()
+
+            def __exit__(self, *exc):
+                return False
+
+            def _gen(self):
+                nonlocal yielded
+                for idx in range(10000):
+                    yielded += 1
+                    yield FakeEntry(idx)
+
+        with (
+            patch.object(hooks, "WALK_ENTRY_LIMIT", 5),
+            patch.object(hooks.os, "scandir", return_value=LazyScanner()),
+        ):
+            with self.assertRaises(TimeoutError):
+                list(walk_project.scanned_paths(deadline=time.monotonic() + 5))
+        self.assertLessEqual(yielded, 10)
+
+    def test_turn_state_records_scan_algo_and_fails_open_on_legacy_or_algo_mismatch(self):
+        self.git("init", "-q")
+        (self.workspace / "a.txt").write_bytes(b"v1\n")
+        self.git("add", "a.txt")
+        project = hooks.ProjectMemory(self.workspace)
+
+        state = project.state_path("algo-check")
+        project.start_turn(state, "c" * 32)
+        baseline = project.read_state(state)
+        self.assertEqual(baseline["mode"], "git")
+        self.assertIsInstance(baseline.get("algo"), str)
+        self.assertTrue(baseline["algo"])
+
+        # Legacy 0.8.1 state without "algo" field must still parse, fail open safely, and clean state.
+        legacy_state = project.state_path("legacy-081")
+        project.ensure_runtime()
+        legacy_payload = {"receipt": "d" * 32, "before": "0" * 64, "mode": "git", "step": None}
+        legacy_state.write_text(json.dumps(legacy_payload), encoding="utf-8")
+        loaded_legacy = project.read_state(legacy_state)
+        self.assertIsNotNone(loaded_legacy)
+        self.assertIsNone(project.finish_turn(legacy_state, loaded_legacy, True))
+        self.assertFalse(legacy_state.exists())
+        self.assertIn("StopScan ScanAlgoChanged", project.status())
+
+        # Unknown future algo string must still parse in read_state, fail open with ScanAlgoChanged, and clean state.
+        future_state = project.state_path("future-algo")
+        future_state.write_text(json.dumps({**legacy_payload, "algo": "future-v3"}), encoding="utf-8")
+        loaded_future = project.read_state(future_state)
+        self.assertIsNotNone(loaded_future)
+        self.assertEqual(loaded_future["algo"], "future-v3")
+        self.assertIsNone(project.finish_turn(future_state, loaded_future, True))
+        self.assertFalse(future_state.exists())
+        self.assertIn("StopScan ScanAlgoChanged", project.status())
+
+        # Invalid algo type or malformed string in state JSON is rejected cleanly.
+        bad_state = project.state_path("bad-algo")
+        bad_state.write_text(json.dumps({**legacy_payload, "algo": 123}), encoding="utf-8")
+        self.assertIsNone(project.read_state(bad_state))
+        bad_state.write_text(json.dumps({**legacy_payload, "algo": "bad algo\n"}), encoding="utf-8")
+        self.assertIsNone(project.read_state(bad_state))
+
+    def test_fingerprint_profile_matches_fingerprint_and_reports_native_stages(self):
+        self.git("init", "-q")
+        (self.workspace / "a.py").write_bytes(b"x = 1\n")
+        self.git("add", "a.py")
+        project = hooks.ProjectMemory(self.workspace)
+
+        expected = project.fingerprint()
+        profile = project.fingerprint_profile()
+        self.assertEqual(profile["fingerprint"], expected)
+        self.assertEqual(profile["scan_mode"], "git")
+        for stage in ("git_probe", "listing", "path_filter", "dir_check", "file_stat", "sort_digest"):
+            self.assertIn(stage, profile["stages"])
+            self.assertGreaterEqual(profile["stages"][stage], 0.0)
+
+    def test_overview_read_and_status_open_each_daily_log_at_most_once(self):
+        self.memory.mkdir(parents=True)
+        (self.memory / "MEMORY.md").write_text("# 长期笔记\n\n- 约定：单次遍历。\n", encoding="utf-8")
+        today = date.today()
+        logs = []
+        for offset in range(6):
+            day = today - timedelta(days=offset)
+            log = self.memory / f"{day}.md"
+            extra = ("\n" + "- 填充内容 " + ("x" * 120)) * (25 if offset == 1 else 2)
+            log.write_text(
+                f"## 10:0{offset} 任务 {offset}\n\n"
+                f"- 说明 {offset}{extra}\n"
+                f"- 待办：跟进事项 {offset}\n\n"
+                f"<!-- project-memory-turn:{'a' * 31}{offset} -->\n",
+                encoding="utf-8",
+            )
+            logs.append(log)
+        project = hooks.ProjectMemory(self.workspace)
+
+        def count_opens(fn):
+            counts = {}
+            real_open = Path.open
+
+            def counting_open(path_self, *args, **kwargs):
+                if path_self.parent == self.memory and path_self.suffix == ".md":
+                    counts[path_self.name] = counts.get(path_self.name, 0) + 1
+                return real_open(path_self, *args, **kwargs)
+
+            with patch.object(Path, "open", counting_open):
+                result = fn()
+            return result, counts
+
+        overview_text, overview_opens = count_opens(project.overview)
+        self.assertIn("未完成事项 6 项", overview_text)
+        self.assertIn("任务 0", overview_text)
+        for log in logs:
+            self.assertEqual(overview_opens.get(log.name, 0), 1, f"overview opened {log.name} != 1: {overview_opens}")
+
+        read_text, read_opens = count_opens(project.read_memory)
+        self.assertIn("未完成事项", read_text)
+        self.assertIn("更早任务标题", read_text)
+        for log in logs:
+            self.assertEqual(read_opens.get(log.name, 0), 1, f"read_memory opened {log.name} != 1: {read_opens}")
+
+        status_text, status_opens = count_opens(project.status)
+        self.assertIn("最近带回执的记录：", status_text)
+        self.assertIn("未完成事项：6 项", status_text)
+        for log in logs:
+            self.assertEqual(status_opens.get(log.name, 0), 1, f"status opened {log.name} != 1: {status_opens}")
+
+    def test_fingerprint_handles_surrogate_filenames_and_scandir_normalization_fallback(self):
+        project = hooks.ProjectMemory(self.workspace)
+
+        # 1. Surrogateescape / lone-surrogate filenames must hash cleanly without UnicodeEncodeError.
+        fake_stat = os.stat(self.workspace)
+        with (
+            patch.object(hooks, "git_output", return_value=None),
+            patch.object(
+                project,
+                "scanned_paths",
+                return_value=iter([("bad_\udc80_name.txt", str(self.workspace / "x"), os.stat_result((
+                    0o100644, 0, 0, 1, 0, 0, 12, 0, 0, 0
+                )))]),
+            ),
+        ):
+            fp = project.fingerprint()
+            self.assertIsNotNone(fp)
+            self.assertEqual(len(fp), 64)
+
+        # 2. When scandir entry names differ by normalization (e.g. macOS NFC vs NFD), unmatched items fall back to lstat.
+        self.git("init", "-q")
+        sub = self.workspace / "sub"
+        sub.mkdir()
+        f1 = sub / "alpha.txt"
+        f2 = sub / "cafe.txt"
+        f1.write_bytes(b"v1\n")
+        f2.write_bytes(b"v1\n")
+        self.git("add", "-A")
+        real_scandir = os.scandir
+
+        class RenamedEntry:
+            def __init__(self, wrapped, fake_name):
+                self._wrapped = wrapped
+                self.name = fake_name
+                self.path = wrapped.path
+
+            def stat(self, follow_symlinks=False):
+                return self._wrapped.stat(follow_symlinks=follow_symlinks)
+
+        class NormalizationMismatchScanner:
+            def __init__(self, directory):
+                self._dir = directory
+                self._inner = real_scandir(directory)
+
+            def __enter__(self):
+                entries = list(self._inner.__enter__())
+                if Path(self._dir) == sub:
+                    return [
+                        RenamedEntry(e, "cafe_nfd_mismatch.txt") if e.name == "cafe.txt" else e
+                        for e in entries
+                    ]
+                return entries
+
+            def __exit__(self, *exc):
+                return self._inner.__exit__(*exc)
+
+        with patch.object(hooks.os, "scandir", side_effect=NormalizationMismatchScanner):
+            before = project.fingerprint()
+            f2.write_bytes(b"v2 changed content\n")
+            after = project.fingerprint()
+            self.assertIsNotNone(before)
+            self.assertIsNotNone(after)
+            self.assertNotEqual(before, after)
 
 
 if __name__ == "__main__":
