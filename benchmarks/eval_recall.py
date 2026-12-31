@@ -13,6 +13,7 @@ import importlib.util
 import json
 import shutil
 import tempfile
+import time
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
@@ -23,8 +24,8 @@ SCRIPT = REPO / "plugins" / "project-memory" / "hooks" / "project_memory.py"
 DEFAULT_FIXTURES = REPO / "benchmarks" / "fixtures" / "recall"
 
 
-def _load_hooks():
-    spec = importlib.util.spec_from_file_location("pm_eval_hooks", SCRIPT)
+def _load_hooks(script=SCRIPT):
+    spec = importlib.util.spec_from_file_location("pm_eval_hooks", script)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -82,8 +83,9 @@ def evaluate_split(
     verify_dual_path: bool = True,
     verify_sources: bool = True,
     weights: dict | None = None,
+    script: Path = SCRIPT,
 ):
-    hooks = _load_hooks()
+    hooks = _load_hooks(script)
     recall_mod = hooks._load_memory_recall()
     manifest = json.loads((fixtures_dir / "manifest.json").read_text(encoding="utf-8"))
     ref_date = date.fromisoformat(manifest["ref_date"])
@@ -94,10 +96,14 @@ def evaluate_split(
         mem = ws / ".workbuddy" / "memory"
         shutil.copytree(fixtures_dir / "memory", mem)
         project = hooks.ProjectMemory(ws)
+        build_ms = index_bytes = None
         if use_index:
             idx = hooks._load_memory_index()
             if idx is not None:
+                started = time.perf_counter()
                 idx.rebuild_index(project, hooks, today=ref_date)
+                build_ms = round((time.perf_counter() - started) * 1000, 3)
+                index_bytes = (project.runtime / "index.sqlite3").stat().st_size
 
         answerable_recalls = []
         cat_recalls: dict[str, list[float]] = defaultdict(list)
@@ -115,8 +121,10 @@ def evaluate_split(
         ss_text = project.session_policy("eval-session")
         l0_chars = len(ss_text)
 
+        samples = []
         for q in questions:
             file_filters = [q["file_filter"]] if q.get("file_filter") else None
+            started = time.perf_counter()
             payload = recall_mod.recall_tasks(
                 project, hooks, q["query"],
                 file_filters=file_filters,
@@ -127,6 +135,10 @@ def evaluate_split(
             )
             results = payload["results"]
             l1_text = recall_mod.format_recall_text(hooks, payload, q["query"])
+            samples.append({
+                "id": q["id"], "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+                "results": len(results), "chars": len(l1_text),
+            })
             l1_chars.append(len(l1_text))
 
             if verify_dual_path:
@@ -236,12 +248,16 @@ def evaluate_split(
             },
             "failure_count": len(failures),
             "sample_failures": failures[:15],
+            "cold_build_ms": build_ms,
+            "index_bytes": index_bytes,
+            "query_samples": samples,
         }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURES)
+    parser.add_argument("--script", type=Path, default=SCRIPT, help="Path to a frozen Project Memory script.")
     parser.add_argument("--split", choices=("dev", "holdout"), required=True)
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--no-index", action="store_true")
@@ -249,14 +265,12 @@ def main():
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
 
-    hooks = _load_hooks()
-    recall_mod = hooks._load_memory_recall()
-
     if args.ablation:
+        recall_mod = _load_hooks(args.script.resolve())._load_memory_recall()
         ablation = {}
         for name, weights in _ablation_profiles(recall_mod):
             res = evaluate_split(
-                args.fixtures, args.split, top_k=args.top_k,
+                args.fixtures, args.split, top_k=args.top_k, script=args.script.resolve(),
                 use_index=not args.no_index, verify_dual_path=False, verify_sources=False, weights=weights,
             )
             ablation[name] = {
@@ -269,7 +283,7 @@ def main():
         output = {"split": args.split, "top_k": args.top_k, "ablation": ablation}
     else:
         output = evaluate_split(
-            args.fixtures, args.split, top_k=args.top_k,
+            args.fixtures, args.split, top_k=args.top_k, script=args.script.resolve(),
             use_index=not args.no_index, verify_dual_path=True,
         )
 
@@ -277,7 +291,9 @@ def main():
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(rendered + "\n", encoding="utf-8")
-    print(rendered)
+    if args.report:
+        output.pop("query_samples", None)
+    print(json.dumps(output, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

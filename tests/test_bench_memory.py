@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -384,6 +385,8 @@ class BenchMemoryTests(unittest.TestCase):
         self.assertEqual(report["benchmark"], "search")
         self.assertEqual(len(report["search_groups"]), 1)
         group = report["search_groups"][0]
+        self.assertTrue(group["passed"])
+        self.assertIn("cli_unique", proc.stdout)
         self.assertEqual(group["size"], 120)
         self.assertEqual(group["mismatch_count"], 0)
         self.assertGreater(group["index_size_bytes"], 0)
@@ -396,6 +399,86 @@ class BenchMemoryTests(unittest.TestCase):
             self.assertIn("speedup_p50", group["hot_search"][qtype])
         self.assertEqual(len(group["cli_search"]["unique"]["candidate"]["samples_ms"]), 2)
         self.assertIn("speedup", proc.stdout.lower())
+
+    def test_search_rejects_incorrect_cli_output_even_on_success(self):
+        bench = self._import_bench()
+        with patch.object(bench, "_run_search_cli_once", return_value=(1.0, None, "wrong")) as cli:
+            report = bench.run_search_benchmark(
+                CANDIDATE_SCRIPT, CANDIDATE_SCRIPT, sizes=[120], warmup=2, runs=1, cli_runs=1,
+            )
+        group = report["search_groups"][0]
+        self.assertEqual(cli.call_count, 6)
+        self.assertFalse(group["passed"])
+        self.assertIsNone(group["cli_search"]["unique"]["speedup_p50"])
+        self.assertIsNone(group["hot_search"]["unique"]["speedup_p50"])
+        with patch.object(bench, "run_search_benchmark", return_value=report):
+            self.assertEqual(bench.main(["search"]), 1)
+        self.assertEqual(group["mismatch_count"], 6)
+        for which in ("baseline", "candidate"):
+            result = group["cli_search"]["unique"][which]
+            self.assertFalse(result["passed"])
+            self.assertEqual(result["failures"][0]["reason"], "OutputMismatch")
+            self.assertIsNone(result["p50_ms"])
+
+    def test_release_hook_benchmark_checks_each_host_and_rejects_silent_failure(self):
+        import runpy
+        import shutil
+
+        with patch.object(sys, "path", [str(BENCH_SCRIPT.parent), *sys.path]):
+            benchmark = runpy.run_path(str(BENCH_SCRIPT.with_name("bench_hooks.py")))["benchmark"]
+        for version in ("0.9.3", "1.0.0"):
+            shutil.copytree(CANDIDATE_SCRIPT.parents[1], self.tmp / version)
+        report = benchmark(self.tmp, size=8, warmup=0, runs=1)
+        self.assertTrue(report["passed"], report["hosts"])
+        for host, event in (("codex", "UserPromptSubmit"), ("antigravity", "PreInvocation")):
+            for events in report["hosts"][host].values():
+                self.assertEqual(set(events), {"SessionStart", event, "Stop"})
+                self.assertTrue(all(result["count"] == 1 for result in events.values()))
+        (self.tmp / "1.0.0/hooks/project_memory.py").write_text('print("{}")', encoding="utf-8")
+        failed = benchmark(self.tmp, size=8, warmup=0, runs=1)
+        self.assertFalse(failed["passed"])
+        for host in failed["hosts"].values():
+            self.assertEqual(host["1.0.0"]["SessionStart"]["failure_count"], 1)
+            self.assertNotIn("Stop", host["1.0.0"])
+
+    def test_release_question_map_rejects_ambiguous_or_missing_sources(self):
+        import runpy
+        import shutil
+
+        with patch.object(sys, "path", [str(BENCH_SCRIPT.parent), *sys.path]):
+            mapper = runpy.run_path(str(BENCH_SCRIPT.with_name("prepare_release.py")))["map_corpus"]
+        fixtures = self.tmp / "fixtures"
+        shutil.copytree(REPO / "benchmarks/fixtures/recall", fixtures)
+        mapped = mapper(fixtures)
+        self.assertEqual(len(mapped["questions"]), sum(mapped["manifest"]["counts"].values()))
+        anchor = next(q["stale_distractors"][0] for q in mapped["questions"].values() if q["stale_distractors"])
+        path = fixtures / "memory" / anchor["source"]
+        raw = path.read_text(encoding="utf-8")
+        self.assertEqual(raw.splitlines()[anchor["line"] - 1], anchor["heading"])
+        for changed in (raw.replace(anchor["heading"], "## Missing"), raw + "\n" + anchor["heading"]):
+            path.write_text(changed, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                mapper(fixtures)
+
+    def test_release_recall_reports_one_sample_per_question(self):
+        import runpy
+        import shutil
+
+        evaluate = runpy.run_path(str(BENCH_SCRIPT.with_name("eval_recall.py")))["evaluate_split"]
+        fixtures = self.tmp / "fixtures"
+        shutil.copytree(REPO / "benchmarks/fixtures/recall", fixtures)
+        path = fixtures / "dev.json"
+        subset = json.loads(path.read_bytes())[:3]
+        path.write_text(json.dumps(subset), encoding="utf-8")
+        script = self.tmp / "copy/hooks/project_memory.py"
+        shutil.copytree(CANDIDATE_SCRIPT.parents[1], script.parents[1])
+        for indexed in (True, False):
+            result = evaluate(fixtures, "dev", use_index=indexed, script=script)
+            self.assertEqual([s["id"] for s in result["query_samples"]], [q["id"] for q in subset])
+            self.assertTrue(all(s["elapsed_ms"] > 0 for s in result["query_samples"]))
+            self.assertEqual(result["index_bytes"] is not None, indexed)
+            self.assertEqual(result["cold_build_ms"] is not None, indexed)
+            self.assertEqual(result["dual_path_mismatches"], 0)
 
 
 if __name__ == "__main__":

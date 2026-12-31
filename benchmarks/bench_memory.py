@@ -1220,9 +1220,11 @@ def run_search_benchmark(
                 # Verify exact output parity between candidate indexed search and direct scan / baseline
                 mismatch_count = 0
                 mismatches = []
+                direct_outputs = {}
                 for qtype, terms in queries.items():
                     cand_out = cand_proj.search(terms)
                     direct_out = cand_proj.search_direct(terms) if hasattr(cand_proj, "search_direct") else cand_out
+                    direct_outputs[qtype] = direct_out
                     if cand_out != direct_out:
                         mismatch_count += 1
                         mismatches.append({"query_type": qtype, "vs": "direct"})
@@ -1236,9 +1238,11 @@ def run_search_benchmark(
                 hot_search = {}
                 for qtype, terms in queries.items():
                     for _ in range(warmup):
-                        cand_proj.search(terms)
-                        if base_proj is not None:
-                            base_proj.search(terms)
+                        for who, proj in (("candidate", cand_proj), ("baseline", base_proj)):
+                            if proj is not None and proj.search(terms) != direct_outputs[qtype]:
+                                mismatch_count += 1
+                                mismatches.append({"query_type": qtype, "vs": "direct", "source": who,
+                                                   "phase": "warmup"})
 
                     cand_samples, cand_fails = [], []
                     base_samples, base_fails = [], []
@@ -1251,8 +1255,15 @@ def run_search_benchmark(
                             proj = cand_proj if who == "candidate" else base_proj
                             t0 = time.perf_counter()
                             try:
-                                _ = proj.search(terms)
+                                actual = proj.search(terms)
                                 dur = (time.perf_counter() - t0) * 1000.0
+                                if actual != direct_outputs[qtype]:
+                                    mismatch_count += 1
+                                    mismatches.append({"query_type": qtype, "vs": "direct", "source": who})
+                                    (cand_fails if who == "candidate" else base_fails).append(
+                                        {"duration_ms": round(dur, 3), "reason": "OutputMismatch"}
+                                    )
+                                    continue
                                 (cand_samples if who == "candidate" else base_samples).append(dur)
                             except Exception as exc:
                                 dur = (time.perf_counter() - t0) * 1000.0
@@ -1265,7 +1276,8 @@ def run_search_benchmark(
                     if base_proj is not None:
                         base_sum = summarize_samples(base_samples, base_fails)
                         entry["baseline"] = base_sum
-                        if base_sum["p50_ms"] and cand_sum["p50_ms"]:
+                        if (not mismatch_count and base_sum["passed"] and cand_sum["passed"]
+                                and base_sum["p50_ms"] and cand_sum["p50_ms"]):
                             entry["speedup_p50"] = round(base_sum["p50_ms"] / cand_sum["p50_ms"], 2)
                         else:
                             entry["speedup_p50"] = None
@@ -1283,11 +1295,19 @@ def run_search_benchmark(
                     mismatch_count += 1
                     mismatches.append({"query_type": "incremental", "vs": "expected_hit"})
 
-                # Full CLI wall-clock search for unique query (warm settled index, 1 warmup before timing)
+                # Compare complete CLI output, including in both warmup paths.
                 cli_search = {}
                 if cli_runs > 0:
                     terms = queries["unique"]
-                    _run_search_cli_once(candidate_path, ws, terms)
+                    expected = direct_outputs["unique"].rstrip("\n")
+                    for _ in range(warmup):
+                        for script in (candidate_path, baseline_resolved):
+                            if script is None:
+                                continue
+                            _, fail, out = _run_search_cli_once(script, ws, terms)
+                            if fail or out.rstrip("\n") != expected:
+                                mismatch_count += 1
+                                mismatches.append({"query_type": "cli_warmup", "vs": "direct", "failure": fail})
                     cand_cli, cand_cli_f = [], []
                     base_cli, base_cli_f = [], []
                     for run_idx in range(cli_runs):
@@ -1296,7 +1316,11 @@ def run_search_benchmark(
                         )
                         for who in order:
                             script = candidate_path if who == "candidate" else baseline_resolved
-                            ms, fail, _ = _run_search_cli_once(script, ws, terms)
+                            ms, fail, out = _run_search_cli_once(script, ws, terms)
+                            if fail is None and out.rstrip("\n") != expected:
+                                fail = {"duration_ms": round(ms, 3), "reason": "OutputMismatch"}
+                                mismatch_count += 1
+                                mismatches.append({"query_type": "cli_unique", "vs": "direct", "source": who})
                             if fail is not None:
                                 (cand_cli_f if who == "candidate" else base_cli_f).append(fail)
                             else:
@@ -1305,7 +1329,8 @@ def run_search_benchmark(
                     if baseline_resolved is not None:
                         base_cli_sum = summarize_samples(base_cli, base_cli_f)
                         cli_entry["baseline"] = base_cli_sum
-                        if base_cli_sum["p50_ms"] and cli_entry["candidate"]["p50_ms"]:
+                        if (not mismatch_count and base_cli_sum["passed"] and cli_entry["candidate"]["passed"]
+                                and base_cli_sum["p50_ms"] and cli_entry["candidate"]["p50_ms"]):
                             cli_entry["speedup_p50"] = round(
                                 base_cli_sum["p50_ms"] / cli_entry["candidate"]["p50_ms"], 2
                             )
@@ -1313,8 +1338,17 @@ def run_search_benchmark(
                             cli_entry["speedup_p50"] = None
                     cli_search["unique"] = cli_entry
 
+                entries = [*hot_search.values(), *cli_search.values()]
+                passed = not mismatch_count and all(
+                    item[who]["passed"] for item in entries for who in ("candidate", "baseline") if who in item
+                )
+                if not passed:
+                    for item in entries:
+                        if "speedup_p50" in item:
+                            item["speedup_p50"] = None
                 group = {
                     "size": size,
+                    "passed": passed,
                     "dataset": {
                         "task_count": manifest["task_count"],
                         "daily_log_count": manifest["daily_log_count"],
@@ -1367,8 +1401,9 @@ def format_search_summary(report: dict) -> str:
     ]
     for group in report["search_groups"]:
         meta_str = f"{group['cold_build_ms']} / {group['incremental_update_ms']} / {group['index_size_bytes'] / 1024:.1f}"
-        for qtype in ("unique", "common", "combined"):
-            item = group["hot_search"][qtype]
+        rows = list(group["hot_search"].items())
+        rows.extend((f"cli_{key}", value) for key, value in group["cli_search"].items())
+        for qtype, item in rows:
             c = item["candidate"]
             b = item.get("baseline")
             b_str = f"{b['p50_ms']} / {b['p95_ms']}" if b else "-"
@@ -1458,7 +1493,7 @@ def main(argv: list[str] | None = None) -> int:
             report_path.parent.mkdir(parents=True, exist_ok=True)
             report_path.write_bytes((json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
         print(format_search_summary(report))
-        return 0
+        return 0 if all(group["passed"] for group in report["search_groups"]) else 1
     return 1
 
 
