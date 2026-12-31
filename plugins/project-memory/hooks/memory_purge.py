@@ -305,6 +305,9 @@ def _apply_entry(project, hooks, kind, entry, token):
     if not entry["will_modify"]:
         return
     path = _file(project, hooks, entry["path"], kind)
+    if kind in MARKDOWN:
+        _rewrite_markdown(hooks, path, entry, token)
+        return
     # A draft can be edited independently of .append.lock. Claim its name
     # before the final content/identity check, just as in clean_draft.
     claim = None
@@ -329,16 +332,55 @@ def _apply_entry(project, hooks, kind, entry, token):
     if _digest(new) != entry["_after"]:
         raise OSError(f"{path.name} 改写校验失败。")
     _check_path(hooks, path)
-    if claim is None:
-        hooks.atomic_write(path, new)
-    else:
-        if not path.exists():
-            with path.open("xb") as out:
-                out.write(new)
-        if _digest(path.read_bytes()) != entry["_after"]:
-            raise OSError(f"草稿已换稿，保留 {claim.name} 供核对。")
-        _verify(claim, entry)
-        claim.unlink()
+    if not path.exists():
+        with path.open("xb") as out:
+            out.write(new)
+    if _digest(path.read_bytes()) != entry["_after"]:
+        raise OSError(f"草稿已换稿，保留 {claim.name} 供核对。")
+    _verify(claim, entry)
+    claim.unlink()
+
+
+def _rewrite_markdown(hooks, path, entry, token):
+    # A stable, non-Markdown name lets a retry finish after either rename or
+    # publication without indexing a second copy of the original.
+    saved = _claim_path(path, token, entry).with_suffix(".pending")
+    _check_path(hooks, saved)
+    if path.exists() and _digest(path.read_bytes()) == entry["_after"]:
+        if saved.exists():
+            _verify(saved, entry)
+            saved.unlink()
+        return
+    recovering = saved.exists()
+    raw = _verify(saved if recovering else path, entry)
+    new = _cut(raw, entry["lines_to_remove"])
+    if _digest(new) != entry["_after"]:
+        raise OSError(f"{path.name} 改写校验失败。")
+
+    def claim_original():
+        if not recovering:
+            _check_path(hooks, path)
+            _verify(path, entry)
+            if saved.exists():
+                raise OSError(f"发现已有备份 {saved.name}，请核对。")
+            path.rename(saved)
+        _check_path(hooks, saved)
+        _verify(saved, entry)
+
+    try:
+        hooks.atomic_write(path, new, claim=claim_original)
+    except OSError as exc:
+        if saved.exists():
+            _check_path(hooks, saved)
+            if not path.exists():
+                hooks.publish_exclusive(saved, path)
+            else:
+                raise OSError(f"{path.name} 已换稿，保留 {saved.name} 供核对。") from exc
+        raise
+    _verify(saved, entry)
+    if _digest(path.read_bytes()) != entry["_after"]:
+        raise OSError(f"{path.name} 已变化，保留 {saved.name} 供核对。")
+    saved.unlink()
 
 
 def _execute(project, hooks, record, today, *, resuming):

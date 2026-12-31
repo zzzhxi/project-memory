@@ -253,7 +253,15 @@ def git_output(cwd, *args, timeout=GIT_TIMEOUT_LIMIT):
         return None
 
 
-def atomic_write(path, content):
+def publish_exclusive(source, destination):
+    if os.name == "nt":
+        source.rename(destination)  # Windows rename refuses existing destinations.
+    else:
+        os.link(source, destination)
+        source.unlink()
+
+
+def atomic_write(path, content, *, claim=None):
     from tempfile import NamedTemporaryFile
 
     file = NamedTemporaryFile(dir=path.parent, delete=False)
@@ -261,7 +269,13 @@ def atomic_write(path, content):
     try:
         with file:
             file.write(content)
-        temporary.replace(path)
+        if claim is None:
+            temporary.replace(path)
+        else:
+            # Publish only into a vacant name. An independent save after the
+            # original was claimed must never be replaced by our staged copy.
+            claim()
+            publish_exclusive(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

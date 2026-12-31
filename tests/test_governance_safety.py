@@ -106,8 +106,8 @@ class GovernanceSafetyTests(unittest.TestCase):
         self.draft.write_bytes(b"# alphafoo\nshort")
         original = hooks.atomic_write
 
-        def replace_draft(path, content):
-            original(path, content)
+        def replace_draft(path, content, **kwargs):
+            original(path, content, **kwargs)
             if path == self.log:
                 self.draft.write_bytes(b"# new\nindependent work")
 
@@ -158,10 +158,10 @@ class GovernanceSafetyTests(unittest.TestCase):
         token = self.purge(include_summary=True)["confirm_token"]
         write = hooks.atomic_write
 
-        def fail(path, data):
+        def fail(path, data, **kwargs):
             if path == self.log:
                 raise PermissionError("locked")
-            write(path, data)
+            write(path, data, **kwargs)
 
         with patch.object(hooks, "atomic_write", fail), self.assertRaises(OSError):
             self.purge(token=token, include_summary=True)
@@ -178,12 +178,12 @@ class GovernanceSafetyTests(unittest.TestCase):
         write = hooks.atomic_write
         attempted = []
 
-        def competing_rebuild(path, data):
+        def competing_rebuild(path, data, **kwargs):
             if path == self.log:
                 attempted.append(True)
                 with self.assertRaises(OSError):
                     self.p.reindex()
-            write(path, data)
+            write(path, data, **kwargs)
 
         with patch.object(hooks, "atomic_write", competing_rebuild):
             self.apply()

@@ -31,6 +31,58 @@ class ReleaseFixTests(unittest.TestCase):
         return json.loads(self.p.govern("purge", target_id=A, reason="test", include_summary=True,
                                        confirm_token=token, as_json=True))
 
+    def test_summary_saved_during_purge(self):
+        self.summary.write_bytes(f"# Keep\nline\n- {A}\n".encode())
+        token = self.purge()["confirm_token"]
+        original = hooks.atomic_write
+
+        def edit(path, data, **kwargs):
+            if path == self.summary:
+                with path.open("ab") as stream:
+                    stream.write(b"concurrent change\n")
+            original(path, data, **kwargs)
+
+        with patch.object(hooks, "atomic_write", edit), self.assertRaises(OSError):
+            self.purge(token)
+        self.assertIn(b"concurrent change", self.summary.read_bytes())
+        self.assertIn(A.encode(), self.log.read_bytes())
+
+    def test_concurrent_new_file_after_claim_is_never_overwritten(self):
+        token = self.purge()["confirm_token"]
+        before = self.log.read_bytes()
+        publish = hooks.publish_exclusive
+
+        def race(source, path):
+            self.assertFalse(path.exists())
+            path.write_bytes(b"independent save")
+            publish(source, path)
+
+        with patch.object(hooks, "publish_exclusive", race), self.assertRaisesRegex(OSError, "保留"):
+            self.purge(token)
+        self.assertEqual(self.log.read_bytes(), b"independent save")
+        saved, = self.p.memory.glob("*.pending")
+        self.assertEqual(saved.read_bytes(), before)
+        self.log.rename(self.p.root / "reviewed")
+        self.assertTrue(self.purge(token)["resuming"])
+        self.assertFalse(saved.exists())
+        self.assertNotIn(A.encode(), self.log.read_bytes())
+
+    def test_failed_publication_restores_original(self):
+        token = self.purge()["confirm_token"]
+        before = self.log.read_bytes()
+        publish = hooks.publish_exclusive
+
+        def failure(source, path):
+            if source.suffix != ".pending":
+                raise PermissionError("failed publication")
+            publish(source, path)
+
+        with patch.object(hooks, "publish_exclusive", failure), self.assertRaises(PermissionError):
+            self.purge(token)
+        self.assertEqual(self.log.read_bytes(), before)
+        self.assertTrue(self.purge(token)["resuming"])
+        self.assertNotIn(A.encode(), self.log.read_bytes())
+
     def test_git_runtime_exposure_prevents_index_write(self):
         def git(*args):
             return subprocess.check_output(["git", *args], cwd=self.p.root)
