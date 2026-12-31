@@ -24,15 +24,15 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 桌面端通过 **Customizations → Hooks** 查看。也可以通过 `agy plugin install ./plugins/project-memory` 安装同一个原生插件包，但包根 `plugins/project-memory/hooks.json` 直接调用 `python ./hooks/project_memory.py`，要求全局 `PATH` 中存在可用的 `python` 命令；使用 Conda、虚拟环境或未将 `python` 加入 `PATH` 时，优先使用 `python install.py antigravity`（安装器会把当前 Python 解释器和脚本的绝对路径写入 `~/.gemini/config/hooks.json`）。每个 Antigravity 配置只选一种安装方式。
 
-### 从 0.8.1 或 0.8.2 升级到 0.9.0
+### 从 0.8.2 或 0.9.0 升级到 0.9.1
 
-0.9.0 新增可重建的本地 SQLite FTS5（trigram）检索索引（位于 `.workbuddy/.hook-state/index.sqlite3`，同目录伴随模块 `hooks/memory_index.py`），在保持 `search` 输出与原直读完全一致的前提下大幅加速大规模日志检索，并支持增量同步、异常自动回退直读、`reindex` 重建与 `search --no-index` / `PM_DISABLE_INDEX=1` 强制直读。无需新增第三方依赖或迁移现有 Markdown 记忆。
+0.9.1 新增面向任务接续与原因追溯的分层召回与展开能力（`recall` / `expand`，同目录伴随模块 `hooks/memory_recall.py`）：`append` 为新任务分配跨重建与归档稳定的持久标识（`<!-- project-memory-task:t_... -->`），旧日志通过内容、日期与同文序号派生确定性标识且不改写历史原文；支持提取原文相对路径、代码符号、测试名、提交引用与路径重命名线索（区分原文引用与推断，过滤工作区外路径），并在索引与 `--no-index` 直读双路径下输出结构化文本或 JSON（`schema_version: 1`）。索引 schema 升级至 v2，旧版 `index.sqlite3` 会在下次 `search`/`recall`/`reindex` 时自动重建。无需新增第三方依赖或迁移现有 Markdown 记忆。
 
 在插件仓库运行 `git pull --ff-only`，再执行对应客户端的安装命令。只用 Codex 时运行 `python install.py codex` 即可。现有 Markdown 记忆无需迁移。两个客户端共用记忆目录，插件程序各自更新。
 
 升级前先处理旧会话尚未写入的草稿。更新后新开本地聊天，旧聊天里保存的命令可能仍指向旧版缓存。请勿把旧稿交给新一轮的 `draft` 命令。
 
-在新聊天中，把开局读取命令中的 `read` 换成 `status`，保留脚本路径和 `--workspace` 参数。首行应显示 `Project Memory 0.9.0`，同时展示本地检索索引状态。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
+在新聊天中，把开局读取命令中的 `read` 换成 `status`，保留脚本路径和 `--workspace` 参数。首行应显示 `Project Memory 0.9.1`，同时展示本地检索索引状态。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
 
 ## 工作区行为
 
@@ -51,6 +51,8 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 从 0.9.0 起，当 Python 内置 SQLite 支持 FTS5 与 `trigram` 分词器时，`search` 会在 `.workbuddy/.hook-state/index.sqlite3` 按需建立并增量同步可丢弃的本地检索索引（普通会话开局不建库）；索引不可用、损坏、锁争用或遇到不支持的短词查询时自动回退原文直读，也可使用 `search --no-index` 或环境变量 `PM_DISABLE_INDEX=1` 强制直读，或用 `reindex` 手动重建索引。原文仍以 `.workbuddy/memory/` 下的 Markdown 为唯一权威来源。
 
 结果显示任务标题和命中行，省略纯时间标签。仅标题命中时附首条摘要行。长标题和长正文行优先节选命中词附近的内容。每项最多显示 6 行正文，整个结果最多显示 40 项、4500 字符，超限时附截断提示。
+
+从 0.9.1 起，接续任务、排查历史原因或定位相关代码文件时，可使用分层召回命令 `recall`（L1 摘要，返回标题、日期、来源行号、代码线索、未完成待办与 `TASK_ID`）和 `expand TASK_ID`（L2 展开，从权威 Markdown 原文核对并输出任务上下文、代码线索与 L3 原文位置，超长时按行边界截断并标记）。`recall` 支持 `--file`、`--limit`、`--since`、`--json`、`--no-index`，无充分证据时返回空列表；`expand` 在标识缺失或歧义时非零退出并提示重新检索，不会静默展开到其他任务。
 
 ### 记录成果与补写
 
@@ -122,6 +124,9 @@ python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" 
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" append "补充空表导出的示例，并核对列名。" --title "更新导出示例"
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" search 导出 空表 --since 2026-12-01
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" search 导出 空表 --no-index
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" recall "上次导出超时的原因" --limit 5
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" recall "接着做分页测试" --file src/export.py --limit 3 --json
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" expand TASK_ID
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" reindex
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" archive
 ```

@@ -857,23 +857,24 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertNotIn("duplicate", self.log.read_text(encoding="utf-8"))
 
     def test_append_adds_timestamped_heading_and_keeps_author_markdown(self):
+        task_tag = r"\n\n<!-- project-memory-task:t_[0-9a-f]{12} -->"
         self.append("整理导出流程。  \n空表也返回列名。\n", title="空表导出")
         self.append("# 追加\n\n- 补测普通报表，列顺序正确。")
         text = self.log.read_text(encoding="utf-8")
         self.assertRegex(text, r"\A## \d{2}:\d{2} 空表导出\n\n整理导出流程。  \n空表也返回列名。\n")
         self.assertRegex(
             text,
-            r"\n\n## \d{2}:\d{2} 追加\n\n- 补测普通报表，列顺序正确。\Z",
+            rf"\n\n## \d{{2}}:\d{{2}} 追加\n\n- 补测普通报表，列顺序正确。{task_tag}\Z",
         )
         self.append("## 2026-12-09 发布到生产\n\n- 正文")
         self.assertRegex(
             self.log.read_text(encoding="utf-8"),
-            r"\n\n## \d{2}:\d{2} 发布到生产\n\n- 正文\Z",
+            rf"\n\n## \d{{2}}:\d{{2}} 发布到生产\n\n- 正文{task_tag}\Z",
         )
         self.append("## 15:00 发布到生产\n\n- 正文")
         self.assertRegex(
             self.log.read_text(encoding="utf-8"),
-            r"\n\n## \d{2}:\d{2} 发布到生产\n\n- 正文\Z",
+            rf"\n\n## \d{{2}}:\d{{2}} 发布到生产\n\n- 正文{task_tag}\Z",
         )
         before = self.log.read_bytes()
         with self.assertRaises(subprocess.CalledProcessError):
@@ -891,10 +892,11 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertTrue(log.startswith(existing))
         self.assertNotIn(f"# {date.today()}".encode(), log[len(existing):])
         appended = log[len(existing):].decode()
+        task_tag = r"\n\n<!-- project-memory-task:t_[0-9a-f]{12} -->"
         self.assertRegex(
             appended,
-            r"\A\n\n## \d{2}:\d{2} 兼容性检查\n\n行内参数依然可用"
-            r"\n\n## \d{2}:\d{2} 确认接口\n\n- \*\*决定\*\* 沿用旧接口。\Z",
+            rf"\A\n\n## \d{{2}}:\d{{2}} 兼容性检查\n\n行内参数依然可用{task_tag}"
+            rf"\n\n## \d{{2}}:\d{{2}} 确认接口\n\n- \*\*决定\*\* 沿用旧接口。{task_tag}\Z",
         )
 
     def test_daily_preview_keeps_recent_complete_task_sections(self):
@@ -2246,14 +2248,14 @@ class ProjectMemoryHooks(unittest.TestCase):
             self.assertTrue(symlink_target.exists())
 
     def test_actionable_hints_concise_policy_and_matching_release_manifests(self):
-        # Manifests match 0.9.0 and match plugin_version().
+        # Manifests match 0.9.1 and match plugin_version().
         codex_manifest = json.loads((PACKAGE / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
         ag_manifest = json.loads((PACKAGE / ".antigravity-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(codex_manifest["version"], "0.9.0")
-        self.assertEqual(ag_manifest["version"], "0.9.0")
-        self.assertEqual(hooks.plugin_version(), "0.9.0")
+        self.assertEqual(codex_manifest["version"], "0.9.1")
+        self.assertEqual(ag_manifest["version"], "0.9.1")
+        self.assertEqual(hooks.plugin_version(), "0.9.1")
 
-        # memory-policy.md stays concise and encodes core 0.9.0 rules.
+        # memory-policy.md stays concise and encodes core 0.9.1 rules.
         policy = (PACKAGE / "hooks" / "memory-policy.md").read_text(encoding="utf-8").strip()
         self.assertLessEqual(len(policy), 300)
         for phrase in (
@@ -2288,7 +2290,7 @@ class ProjectMemoryHooks(unittest.TestCase):
             [sys.executable, str(SCRIPT), "status", "--workspace", str(self.workspace)],
             cwd=self.child, capture_output=True, encoding="utf-8", check=True,
         ).stdout
-        self.assertIn("Project Memory 0.9.0", status_out)
+        self.assertIn("Project Memory 0.9.1", status_out)
         self.assertIn("仅在本机保留时请在根 .gitignore 手动加入 `.workbuddy/memory/`", status_out)
         self.assertFalse((self.workspace / ".gitignore").exists())
 

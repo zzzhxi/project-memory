@@ -10,8 +10,8 @@ from pathlib import Path
 from uuid import uuid4
 
 
-SCHEMA_VERSION = 1
-PARSER_VERSION = 1
+SCHEMA_VERSION = 2
+PARSER_VERSION = 2
 INDEX_FILENAME = "index.sqlite3"
 BUSY_TIMEOUT_MS = 200
 RACY_CLEAN_WINDOW_NS = 2_000_000_000
@@ -127,10 +127,14 @@ def _create_schema(conn):
             heading_line TEXT,
             body_json TEXT NOT NULL,
             folded_text TEXT NOT NULL,
-            content_sha256 TEXT NOT NULL
+            content_sha256 TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            id_kind TEXT NOT NULL,
+            explicit_ids_json TEXT NOT NULL
         );
         CREATE INDEX idx_files_order ON files(source_rank ASC, sort_key DESC);
         CREATE INDEX idx_sections_file ON sections(file_id, section_order);
+        CREATE INDEX idx_sections_task_id ON sections(task_id);
         CREATE VIRTUAL TABLE sections_fts USING fts5(
             folded_text,
             content='sections',
@@ -270,26 +274,60 @@ def _parse_file_for_index(project, hooks_mod, file_info):
         if kind is None and (rmatch := hooks_mod.RECEIPT_COMMENT.fullmatch(line)):
             receipts.append((rmatch[1], number))
             continue
+        if kind is None and (tmatch := hooks_mod.TASK_ID_COMMENT.fullmatch(line)):
+            if current is None:
+                current = ("", None, None, [], [])
+                sections.append(current)
+            current[4].append(tmatch.group(1))
+            continue
         heading = hooks_mod.TASK_HEADING.match(line) if kind is None else None
         if heading:
             raw_title = hooks_mod.normalize_title(heading.group(1))
             display_title = "" if hooks_mod.BARE_TIME.fullmatch(raw_title) else raw_title
-            current = (display_title, number, line, [])
+            current = (display_title, number, line, [], [])
             sections.append(current)
             continue
         if current is None:
-            current = ("", None, None, [])
+            current = ("", None, None, [], [])
             sections.append(current)
         current[3].append((number, line))
 
+    rel_path = file_info["rel_path"]
+    file_date = file_info["file_date"]
+    if rel_path == "MEMORY.md":
+        scope_tag = "mem"
+    elif file_date:
+        scope_tag = file_date.replace("-", "")
+    else:
+        scope_tag = "a" + hashlib.sha256(rel_path.rsplit("/", 1)[-1].encode("utf-8")).hexdigest()[:7]
+
+    occ_counts = {}
     parsed_sections = []
-    for order, (display_title, heading_num, heading_line, body_lines) in enumerate(sections):
+    for order, (display_title, heading_num, heading_line, body_lines, explicit_ids) in enumerate(sections):
         all_lines = ([heading_line] if heading_line is not None else []) + [line for _, line in body_lines]
         folded = "\n".join(all_lines).casefold()
         start_line = heading_num if heading_num is not None else (body_lines[0][0] if body_lines else 1)
-        end_line = body_lines[-1][0] if body_lines else start_line
+        non_blank_nums = [num for num, ln in body_lines if ln.strip()]
+        end_line = non_blank_nums[-1] if non_blank_nums else start_line
         sec_sha = hashlib.sha256(folded.encode("utf-8", "surrogatepass")).hexdigest()
         body_json = json.dumps(body_lines, ensure_ascii=False, separators=(",", ":"))
+
+        unique_explicit = list(dict.fromkeys(explicit_ids))
+        if len(unique_explicit) == 1:
+            task_id = unique_explicit[0]
+            id_kind = "explicit"
+        else:
+            canon_lines = ([heading_line.rstrip()] if heading_line is not None else []) + [
+                line.rstrip() for _, line in body_lines
+            ]
+            while canon_lines and not canon_lines[-1].strip():
+                canon_lines.pop()
+            canon_digest = hashlib.sha256("\n".join(canon_lines).encode("utf-8", "surrogatepass")).hexdigest()[:12]
+            occ_counts[canon_digest] = occ_counts.get(canon_digest, 0) + 1
+            task_id = f"d_{scope_tag}_{occ_counts[canon_digest]}_{canon_digest}"
+            id_kind = "derived"
+        explicit_ids_json = json.dumps(unique_explicit, ensure_ascii=False, separators=(",", ":"))
+
         parsed_sections.append((
             order,
             start_line,
@@ -300,6 +338,9 @@ def _parse_file_for_index(project, hooks_mod, file_info):
             body_json,
             folded,
             sec_sha,
+            task_id,
+            id_kind,
+            explicit_ids_json,
         ))
 
     return {
@@ -339,8 +380,9 @@ def _insert_file_data(conn, file_info, parsed, generation, *, reverse_insert=Fal
             """
             INSERT INTO sections (
                 file_id, section_order, start_line, end_line, display_title,
-                heading_num, heading_line, body_json, folded_text, content_sha256
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                heading_num, heading_line, body_json, folded_text, content_sha256,
+                task_id, id_kind, explicit_ids_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (file_id, *sec),
         )
@@ -831,6 +873,117 @@ def search_indexed(project, hooks_mod, terms, since=None):
     return header + "\n\n".join(parts)
 
 
+def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=None):
+    """Sync/load task records from index.sqlite3 for recall, using FTS5 narrowing on large corpora."""
+    cap = probe_capabilities()
+    if not cap["available"]:
+        return None
+    db_path = index_path(project)
+    if not hooks_mod.same_resolved_path(project.runtime) or not hooks_mod.same_resolved_path(db_path):
+        return None
+
+    today = today or date.today()
+    live = _collect_live_files(project, today=today)
+    conn = None
+    try:
+        if not db_path.is_file():
+            rebuild_index(project, hooks_mod, today=today)
+            conn = _open_db(db_path, readonly=True)
+        else:
+            conn = _open_db(db_path)
+            meta = _load_valid_meta(conn)
+            if meta is None:
+                conn.close()
+                conn = None
+                rebuild_index(project, hooks_mod, today=today)
+                conn = _open_db(db_path, readonly=True)
+            else:
+                _sync_open_connection(conn, project, hooks_mod, live, meta)
+
+        total_docs = conn.execute("SELECT COUNT(*) FROM sections").fetchone()[0]
+        tri_terms = _trigram_eligible_needles([t.casefold() for t in (fts_terms or [])])
+        # On large corpora (>2000 sections), pre-filter candidates via FTS5 OR union to keep recall fast.
+        if total_docs > 2000 and tri_terms:
+            fts_or = " OR ".join('"' + t.replace('"', '""') + '"' for t in dict.fromkeys(tri_terms[:16]))
+            where_parts = ["sections_fts MATCH ?"]
+            params = [fts_or]
+            if since is not None:
+                where_parts.append("(f.source_rank = 0 OR f.file_date IS NULL OR f.file_date >= ?)")
+                params.append(since.isoformat())
+            rows = conn.execute(
+                f"""
+                SELECT
+                    s.task_id, s.id_kind, s.explicit_ids_json,
+                    f.rel_path, f.file_date, f.source_rank,
+                    s.section_order, s.start_line, s.end_line,
+                    s.display_title, s.heading_num, s.heading_line, s.body_json
+                FROM sections_fts
+                JOIN sections s ON s.id = sections_fts.rowid
+                JOIN files f ON f.id = s.file_id
+                WHERE {' AND '.join(where_parts)}
+                ORDER BY bm25(sections_fts) ASC
+                LIMIT 600
+                """,
+                params,
+            ).fetchall()
+        else:
+            params = []
+            where = ""
+            if since is not None:
+                where = "WHERE f.source_rank = 0 OR f.file_date IS NULL OR f.file_date >= ?"
+                params.append(since.isoformat())
+
+            rows = conn.execute(
+                f"""
+                SELECT
+                    s.task_id, s.id_kind, s.explicit_ids_json,
+                    f.rel_path, f.file_date, f.source_rank,
+                    s.section_order, s.start_line, s.end_line,
+                    s.display_title, s.heading_num, s.heading_line, s.body_json
+                FROM sections s
+                JOIN files f ON f.id = s.file_id
+                {where}
+                ORDER BY f.source_rank ASC, f.sort_key DESC, s.section_order ASC
+                """,
+                params,
+            ).fetchall()
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    tasks = []
+    for (
+        task_id, id_kind, explicit_ids_json,
+        rel_path, file_date, source_rank,
+        section_order, start_line, end_line,
+        display_title, heading_num, heading_line, body_json,
+    ) in rows:
+        body_lines = [tuple(item) for item in json.loads(body_json)]
+        if heading_line is None and not any(line.strip() for _, line in body_lines):
+            continue
+        tasks.append({
+            "task_id": task_id,
+            "id_kind": id_kind,
+            "explicit_ids": json.loads(explicit_ids_json),
+            "rel_path": rel_path,
+            "file_date": file_date,
+            "source_rank": source_rank,
+            "section_order": section_order,
+            "start_line": start_line,
+            "end_line": end_line,
+            "display_title": display_title,
+            "heading_num": heading_num,
+            "heading_line": heading_line,
+            "body_lines": body_lines,
+        })
+    return {"tasks": tasks, "total_docs": total_docs}
+
+
 def index_status(project, hooks_mod):
     """Read-only index status line for `project_memory.py status` (never builds DB)."""
     cap = probe_capabilities()
@@ -838,7 +991,7 @@ def index_status(project, hooks_mod):
         return f"检索索引：不可用（{cap['reason']}），已回退直读"
     db_path = index_path(project)
     if not db_path.is_file():
-        return f"检索索引：未建立（SQLite {cap['sqlite_version']} / FTS5 trigram，首次 search 或 reindex 时构建）"
+        return f"检索索引：未建立（SQLite {cap['sqlite_version']} / FTS5 trigram，首次 search、recall 或 reindex 时构建）"
     if not hooks_mod.same_resolved_path(db_path):
         return "检索索引：路径异常（已回退直读）"
     conn = None

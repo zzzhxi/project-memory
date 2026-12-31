@@ -62,6 +62,8 @@ BARE_TIME = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
 CODE_FENCE = re.compile(r"^ {0,3}(~{3,}|\x60{3,})(.*)$")
 RECEIPT_PATTERN = re.compile(r"[a-f0-9]{32}")
 RECEIPT_COMMENT = re.compile(r"<!-- (?:project-memory|codex)-turn:([a-f0-9]{32}) -->[ \t]*")
+TASK_ID_PATTERN = re.compile(r"t_[0-9a-f]{12}")
+TASK_ID_COMMENT = re.compile(r"<!-- project-memory-task:(t_[0-9a-f]{12}) -->[ \t]*")
 LEGACY_SCRIPT = ".workbuddy/project-memory.py"
 GIT_TIMEOUT = object()
 WINDOWS_MAX_PATH = 260
@@ -87,6 +89,7 @@ def filesystem_root(root):
 
 
 _MEMORY_INDEX_CACHE = {}
+_MEMORY_RECALL_CACHE = {}
 
 
 class _ModuleProxy:
@@ -104,24 +107,32 @@ def _self_module():
     return sys.modules.get(__name__) or _ModuleProxy(globals())
 
 
-def _load_memory_index():
-    target = SCRIPT.with_name("memory_index.py")
+def _load_sibling_module(filename, prefix, cache):
+    target = SCRIPT.with_name(filename)
     key = str(target)
-    if key in _MEMORY_INDEX_CACHE:
-        return _MEMORY_INDEX_CACHE[key]
+    if key in cache:
+        return cache[key]
     if not target.is_file():
         return None
     import importlib.util
 
-    name = f"_pm_memory_index_{sha256(key.encode('utf-8')).hexdigest()[:12]}"
+    name = f"{prefix}_{sha256(key.encode('utf-8')).hexdigest()[:12]}"
     spec = importlib.util.spec_from_file_location(name, target)
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    _MEMORY_INDEX_CACHE[key] = module
+    cache[key] = module
     return module
+
+
+def _load_memory_index():
+    return _load_sibling_module("memory_index.py", "_pm_memory_index", _MEMORY_INDEX_CACHE)
+
+
+def _load_memory_recall():
+    return _load_sibling_module("memory_recall.py", "_pm_memory_recall", _MEMORY_RECALL_CACHE)
 
 
 def same_resolved_path(path):
@@ -307,20 +318,20 @@ def supplement_prompt(receipt):
 def log_lines(source, limit=DAILY_CONTEXT_LIMIT):
     # Delay blank lines so trailing whitespace never displaces the latest task.
     blanks = 0
-    after_receipt = False
+    after_meta = False
     for line, kind in code_aware_lines(source):
-        if kind is None and RECEIPT_COMMENT.fullmatch(line):
-            after_receipt = True
-            blanks += 1
+        if kind is None and (RECEIPT_COMMENT.fullmatch(line) or TASK_ID_COMMENT.fullmatch(line)):
+            after_meta = True
+            blanks = max(blanks, 1)
             continue
         if not line.strip():
-            if not after_receipt:
+            if not after_meta:
                 blanks += 1
             continue
         for _ in range(min(blanks, limit + 1)):
             yield "\n"
         blanks = 0
-        after_receipt = False
+        after_meta = False
         yield line + "\n"
 
 
@@ -328,7 +339,7 @@ def summary_text(path):
     with path.open(encoding="utf-8-sig", errors="replace") as source:
         return "\n".join(
             line for line, kind in code_aware_lines(source)
-            if kind is not None or not RECEIPT_COMMENT.fullmatch(line)
+            if kind is not None or (not RECEIPT_COMMENT.fullmatch(line) and not TASK_ID_COMMENT.fullmatch(line))
         ).strip()
 
 
@@ -387,7 +398,7 @@ def task_body(lines, start, end):
     return "\n".join(body).strip("\n")
 
 
-def task_entry(markdown, title, now):
+def task_entry(markdown, title, now, *, include_task_ids=False):
     """Validate the whole draft before opening the journal, retaining source line numbers."""
     source = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     lines = list(code_aware_lines(source, require_closed=True))
@@ -412,6 +423,10 @@ def task_entry(markdown, title, now):
     # Without a level-one heading, accept one leading ## or an explicit --title.
     starts = starts or [first]
     entries = []
+    uuid_gen = None
+    if include_task_ids:
+        from uuid import uuid4
+        uuid_gen = uuid4
     for start, end in zip(starts, starts[1:] + [len(lines)]):
         heading = DRAFT_HEADING.match(lines[start][0])
         raw_title = heading[2] if heading else ""
@@ -426,7 +441,11 @@ def task_entry(markdown, title, now):
         text = task_body(lines, start + 1 if heading else start, end)
         if not text.strip():
             raise ValueError(f"第 {start + 1} 行的任务缺少正文，请在标题下补充工作结果。")
-        entries.append(f"## {now:%H:%M} {name}\n\n{text}")
+        if include_task_ids:
+            tid = f"t_{uuid_gen().hex[:12]}"
+            entries.append(f"## {now:%H:%M} {name}\n\n{text}\n\n<!-- project-memory-task:{tid} -->")
+        else:
+            entries.append(f"## {now:%H:%M} {name}\n\n{text}")
     return "\n\n".join(entries)
 
 
@@ -953,7 +972,7 @@ class ProjectMemory:
         sections = []
         current = None
         for number, (line, kind) in enumerate(self.scan_lines(path), 1):
-            if kind is None and RECEIPT_COMMENT.fullmatch(line):
+            if kind is None and (RECEIPT_COMMENT.fullmatch(line) or TASK_ID_COMMENT.fullmatch(line)):
                 continue
             heading = TASK_HEADING.match(line) if kind is None else None
             if heading:
@@ -1089,6 +1108,29 @@ class ProjectMemory:
         if idx is None:
             raise RuntimeError("检索索引模块 memory_index.py 缺失。")
         return idx.rebuild_index(self, _self_module())
+
+    def recall(self, query, *, files=None, limit=5, since=None, use_index=None, as_json=False):
+        if use_index is None:
+            use_index = os.environ.get("PM_DISABLE_INDEX") != "1"
+        mod = _load_memory_recall()
+        if mod is None:
+            raise RuntimeError("任务召回模块 memory_recall.py 缺失。")
+        payload = mod.recall_tasks(
+            self, _self_module(), query,
+            file_filters=files, limit=limit, since=since, use_index=use_index,
+        )
+        if as_json:
+            return json.dumps(payload, ensure_ascii=False, indent=2)
+        return mod.format_recall_text(_self_module(), payload, query)
+
+    def expand(self, task_id, *, as_json=False):
+        mod = _load_memory_recall()
+        if mod is None:
+            raise RuntimeError("任务召回模块 memory_recall.py 缺失。")
+        payload = mod.expand_task(self, _self_module(), task_id)
+        if as_json:
+            return json.dumps(payload, ensure_ascii=False, indent=2)
+        return mod.format_expand_text(_self_module(), payload)
 
     def _sync_index_best_effort(self):
         try:
@@ -1578,7 +1620,7 @@ class ProjectMemory:
             prepared_at = datetime.now()
             if receipt and self.memory.is_dir() and (recorded := self.existing_entry(receipt, prepared_at.date())):
                 return recorded, False
-            text = task_entry(markdown, title, prepared_at)
+            text = task_entry(markdown, title, prepared_at, include_task_ids=True)
             self.memory.mkdir(parents=True, exist_ok=True)
         with append_lock(lock):
             now = datetime.now()
@@ -1589,7 +1631,7 @@ class ProjectMemory:
             if not same_resolved_path(log):
                 raise OSError("Daily log must be stored inside the workspace memory directory.")
             if text is None or prepared_at.date() != today:
-                text = task_entry(markdown, title, now)
+                text = task_entry(markdown, title, now, include_task_ids=True)
             marker = f"\n\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
             with log.open("ab") as file:
                 separator = "\n\n" if file.tell() else ""
@@ -1974,6 +2016,8 @@ USAGE = (
     "       project_memory.py append --file entry.md [receipt] [--title task] [--workspace path]\n"
     "       project_memory.py append --stdin [receipt] [--title task] [--workspace path]\n"
     "       project_memory.py search keyword... [--since YYYY-MM-DD] [--no-index] [--workspace path]\n"
+    '       project_memory.py recall "question" [--file path] [--limit N] [--since YYYY-MM-DD] [--json] [--no-index] [--workspace path]\n'
+    "       project_memory.py expand TASK_ID [--json] [--workspace path]\n"
     "       project_memory.py reindex [--workspace path]\n"
     "       project_memory.py archive [--before YYYY-MM-DD] [--workspace path]\n"
     "       project_memory.py status [--workspace path]"
@@ -1985,7 +2029,7 @@ def parse_args(action, argv):
 
     if action == "append":
         return parse_append_args(argv)
-    if action not in ("read", "draft", "todos", "search", "reindex", "archive", "status"):
+    if action not in ("read", "draft", "todos", "search", "recall", "expand", "reindex", "archive", "status"):
         raise SystemExit(USAGE)
     parser = argparse.ArgumentParser(prog=f"project_memory.py {action}")
     parser.add_argument("--workspace", type=Path)
@@ -2000,6 +2044,25 @@ def parse_args(action, argv):
             parser, argv, valued=("--workspace", "--since"), flags=("--no-index",),
         )
         return parser.parse_args([*known_options, "--", *positionals])
+    if action == "recall":
+        parser.add_argument("--file", dest="files", action="append", help="Filter or prioritize a relative workspace file.")
+        parser.add_argument("--limit", type=int, default=5, help="Maximum number of recalled tasks (default: 5).")
+        parser.add_argument("--since", type=date.fromisoformat, help="Only include logs on or after this day.")
+        parser.add_argument("--json", dest="as_json", action="store_true", help="Output structured JSON.")
+        parser.add_argument("--no-index", action="store_true", help="Bypass the SQLite index and scan Markdown directly.")
+        parser.add_argument("query", nargs="+")
+        known_options, positionals = split_known_options(
+            parser, argv, valued=("--workspace", "--file", "--limit", "--since"), flags=("--json", "--no-index"),
+        )
+        args = parser.parse_args([*known_options, "--", *positionals])
+        if args.limit < 1:
+            parser.error("--limit must be a positive integer.")
+        if not " ".join(args.query).strip():
+            parser.error("query cannot be empty.")
+        return args
+    if action == "expand":
+        parser.add_argument("--json", dest="as_json", action="store_true", help="Output structured JSON.")
+        parser.add_argument("task_id", help="Full TASK_ID returned by recall.")
     if action == "archive":
         parser.add_argument("--before", type=date.fromisoformat, help="Archive logs dated before this day.")
     return parser.parse_args(argv)
@@ -2169,6 +2232,23 @@ def main():
         print(project.todos())
     elif action == "search":
         print(project.search(args.terms, args.since, use_index=False if args.no_index else None))
+    elif action == "recall":
+        try:
+            print(project.recall(
+                " ".join(args.query),
+                files=args.files,
+                limit=args.limit,
+                since=args.since,
+                use_index=False if args.no_index else None,
+                as_json=args.as_json,
+            ))
+        except (OSError, RuntimeError, ValueError) as error:
+            raise SystemExit(str(error)) from error
+    elif action == "expand":
+        try:
+            print(project.expand(args.task_id, as_json=args.as_json))
+        except (OSError, RuntimeError, ValueError, LookupError) as error:
+            raise SystemExit(str(error)) from error
     elif action == "reindex":
         try:
             info = project.reindex()
