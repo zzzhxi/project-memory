@@ -412,6 +412,7 @@ def generate_memory_dataset(
         code_path = CODE_PATHS[rng.randrange(len(CODE_PATHS))]
         symbol = CODE_SYMBOLS[rng.randrange(len(CODE_SYMBOLS))]
         unique_token = f"PMKEY_{seed}_{idx:06d}"
+        unique_hash = hashlib.sha256(f"uq-{seed}-{idx}".encode("ascii")).hexdigest()[:10]
         hour = 9 + (idx % 12)
         minute = (idx * 7) % 60
 
@@ -425,7 +426,7 @@ def generate_memory_dataset(
         lines = [
             heading,
             "",
-            f"- 标识 `{unique_token}`，涉及 `{code_path}` 中的 `{symbol}`，已完成基线核对与验证。",
+            f"- 标识 `{unique_token}` / `{unique_hash}`，涉及 `{code_path}` 中的 `{symbol}`，已完成基线核对与验证。",
         ]
         if idx % 17 == 0:
             long_ref = f"https://example.invalid/tasks/{seed}/{idx}/" + ("segment/" * 12) + "report.html"
@@ -1110,6 +1111,274 @@ def format_scan_summary(report: dict) -> str:
     return "\n".join(lines)
 
 
+def _settle_memory_mtimes(workspace: Path, seconds_ago: float = 120.0) -> None:
+    """Backdate generated memory files slightly so racy-clean hashing only runs on real fresh edits."""
+    memory_dir = workspace / ".workbuddy" / "memory"
+    target = time.time() - seconds_ago
+    for path in memory_dir.rglob("*.md"):
+        try:
+            os.utime(path, (target, target))
+        except OSError:
+            continue
+
+
+def _run_search_cli_once(script_path: Path, workspace: Path, terms: list[str], *, no_index: bool = False) -> tuple[float | None, dict | None, str | None]:
+    args = [sys.executable, "-B", str(script_path), "search", *terms, "--workspace", str(workspace)]
+    if no_index:
+        args.append("--no-index")
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.run(args, cwd=workspace, capture_output=True, encoding="utf-8", timeout=60)
+        dur = (time.perf_counter() - t0) * 1000.0
+        if proc.returncode != 0:
+            return None, {"duration_ms": round(dur, 3), "reason": f"ExitCode:{proc.returncode}"}, None
+        return dur, None, proc.stdout
+    except subprocess.TimeoutExpired:
+        dur = (time.perf_counter() - t0) * 1000.0
+        return None, {"duration_ms": round(dur, 3), "reason": "SearchCliTimeout"}, None
+    except OSError as exc:
+        dur = (time.perf_counter() - t0) * 1000.0
+        return None, {"duration_ms": round(dur, 3), "reason": type(exc).__name__}, None
+
+
+def run_search_benchmark(
+    baseline_path: Path | None,
+    candidate_path: Path,
+    *,
+    sizes: list[int],
+    seed: int = DEFAULT_SEED,
+    warmup: int = 5,
+    runs: int = 30,
+    cli_runs: int = 5,
+    memory_days: int = 105,
+    ref_date: date = DEFAULT_REF_DATE,
+) -> dict:
+    candidate_path = Path(candidate_path).resolve()
+    candidate_mod = load_project_memory_module(candidate_path, tag="candidate")
+    sources = {
+        "candidate": {
+            "path": str(candidate_path),
+            "sha256": sha256_file(candidate_path),
+            "version": candidate_mod.plugin_version(),
+        }
+    }
+    baseline_mod = None
+    baseline_resolved = None
+    if baseline_path is not None:
+        baseline_resolved = Path(baseline_path).resolve()
+        baseline_mod = load_project_memory_module(baseline_resolved, tag="baseline")
+        sources["baseline"] = {
+            "path": str(baseline_resolved),
+            "sha256": sha256_file(baseline_resolved),
+            "version": baseline_mod.plugin_version(),
+        }
+
+    search_groups = []
+    with tempfile.TemporaryDirectory(prefix="pm_bench_search_") as tmp_dir:
+        tmp_root = Path(tmp_dir).resolve()
+
+        for size in sizes:
+            ws = tmp_root / f"m_{size}"
+            manifest = generate_memory_dataset(
+                ws, task_count=size, seed=seed, ref_date=ref_date, num_days=memory_days
+            )
+            _settle_memory_mtimes(ws)
+
+            # Pin date.today() on both loaded modules to ref_date so daily logs match deterministically.
+            class _FixedDate(date):
+                @classmethod
+                def today(cls):
+                    return ref_date
+
+            orig_dates = []
+            for mod in (candidate_mod, baseline_mod):
+                if mod is not None and hasattr(mod, "date"):
+                    orig_dates.append((mod, mod.date))
+                    mod.date = _FixedDate
+
+            try:
+                cand_proj = candidate_mod.ProjectMemory(ws)
+                base_proj = baseline_mod.ProjectMemory(ws) if baseline_mod is not None else None
+
+                # Measure cold index build
+                t0 = time.perf_counter()
+                if hasattr(cand_proj, "reindex"):
+                    cand_proj.reindex()
+                cold_build_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+                db_path = ws / ".workbuddy" / ".hook-state" / "index.sqlite3"
+                index_size_bytes = db_path.stat().st_size if db_path.is_file() else 0
+
+                # Deterministic queries: realistic unique hash token, common topic, combined topic+symbol
+                mid_idx = max(2, size // 2)
+                mid_hash = hashlib.sha256(f"uq-{seed}-{mid_idx}".encode("ascii")).hexdigest()[:10]
+                queries = {
+                    "unique": [mid_hash],
+                    "common": ["导出超时"],
+                    "combined": ["导出超时", "export_empty_sheet"],
+                }
+
+                # Verify exact output parity between candidate indexed search and direct scan / baseline
+                mismatch_count = 0
+                mismatches = []
+                for qtype, terms in queries.items():
+                    cand_out = cand_proj.search(terms)
+                    direct_out = cand_proj.search_direct(terms) if hasattr(cand_proj, "search_direct") else cand_out
+                    if cand_out != direct_out:
+                        mismatch_count += 1
+                        mismatches.append({"query_type": qtype, "vs": "direct"})
+                    if base_proj is not None:
+                        base_out = base_proj.search(terms)
+                        if cand_out != base_out:
+                            mismatch_count += 1
+                            mismatches.append({"query_type": qtype, "vs": "baseline"})
+
+                # Hot in-process search (alternating baseline and candidate)
+                hot_search = {}
+                for qtype, terms in queries.items():
+                    for _ in range(warmup):
+                        cand_proj.search(terms)
+                        if base_proj is not None:
+                            base_proj.search(terms)
+
+                    cand_samples, cand_fails = [], []
+                    base_samples, base_fails = [], []
+                    # Cap slow baseline scans at large sizes only if single scan > 1s? No: measure full runs accurately.
+                    for run_idx in range(runs):
+                        order = ["baseline", "candidate"] if (base_proj is not None and run_idx % 2 == 0) else (
+                            ["candidate", "baseline"] if base_proj is not None else ["candidate"]
+                        )
+                        for who in order:
+                            proj = cand_proj if who == "candidate" else base_proj
+                            t0 = time.perf_counter()
+                            try:
+                                _ = proj.search(terms)
+                                dur = (time.perf_counter() - t0) * 1000.0
+                                (cand_samples if who == "candidate" else base_samples).append(dur)
+                            except Exception as exc:
+                                dur = (time.perf_counter() - t0) * 1000.0
+                                (cand_fails if who == "candidate" else base_fails).append(
+                                    {"duration_ms": round(dur, 3), "reason": type(exc).__name__}
+                                )
+
+                    cand_sum = summarize_samples(cand_samples, cand_fails)
+                    entry = {"terms": terms, "candidate": cand_sum}
+                    if base_proj is not None:
+                        base_sum = summarize_samples(base_samples, base_fails)
+                        entry["baseline"] = base_sum
+                        if base_sum["p50_ms"] and cand_sum["p50_ms"]:
+                            entry["speedup_p50"] = round(base_sum["p50_ms"] / cand_sum["p50_ms"], 2)
+                        else:
+                            entry["speedup_p50"] = None
+                    hot_search[qtype] = entry
+
+                # Single-file incremental update latency
+                today_log = ws / ".workbuddy" / "memory" / f"{ref_date.isoformat()}.md"
+                today_log.write_bytes(
+                    today_log.read_bytes() + f"\n\n## 23:59 增量更新验证\n\n- 词条 PMKEY_INC_{seed}_{size}\n".encode("utf-8")
+                )
+                t0 = time.perf_counter()
+                inc_out = cand_proj.search([f"PMKEY_INC_{seed}_{size}"])
+                incremental_update_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+                if f"PMKEY_INC_{seed}_{size}" not in inc_out:
+                    mismatch_count += 1
+                    mismatches.append({"query_type": "incremental", "vs": "expected_hit"})
+
+                # Full CLI wall-clock search for unique query (warm settled index, 1 warmup before timing)
+                cli_search = {}
+                if cli_runs > 0:
+                    terms = queries["unique"]
+                    _run_search_cli_once(candidate_path, ws, terms)
+                    cand_cli, cand_cli_f = [], []
+                    base_cli, base_cli_f = [], []
+                    for run_idx in range(cli_runs):
+                        order = ["baseline", "candidate"] if (baseline_resolved is not None and run_idx % 2 == 0) else (
+                            ["candidate", "baseline"] if baseline_resolved is not None else ["candidate"]
+                        )
+                        for who in order:
+                            script = candidate_path if who == "candidate" else baseline_resolved
+                            ms, fail, _ = _run_search_cli_once(script, ws, terms)
+                            if fail is not None:
+                                (cand_cli_f if who == "candidate" else base_cli_f).append(fail)
+                            else:
+                                (cand_cli if who == "candidate" else base_cli).append(ms)
+                    cli_entry = {"terms": terms, "candidate": summarize_samples(cand_cli, cand_cli_f)}
+                    if baseline_resolved is not None:
+                        base_cli_sum = summarize_samples(base_cli, base_cli_f)
+                        cli_entry["baseline"] = base_cli_sum
+                        if base_cli_sum["p50_ms"] and cli_entry["candidate"]["p50_ms"]:
+                            cli_entry["speedup_p50"] = round(
+                                base_cli_sum["p50_ms"] / cli_entry["candidate"]["p50_ms"], 2
+                            )
+                        else:
+                            cli_entry["speedup_p50"] = None
+                    cli_search["unique"] = cli_entry
+
+                group = {
+                    "size": size,
+                    "dataset": {
+                        "task_count": manifest["task_count"],
+                        "daily_log_count": manifest["daily_log_count"],
+                        "archive_log_count": manifest["archive_log_count"],
+                        "manifest_sha256": manifest["manifest_sha256"],
+                    },
+                    "mismatch_count": mismatch_count,
+                    "mismatches": mismatches,
+                    "cold_build_ms": cold_build_ms,
+                    "index_size_bytes": index_size_bytes,
+                    "incremental_update_ms": incremental_update_ms,
+                    "hot_search": hot_search,
+                    "cli_search": cli_search,
+                }
+                search_groups.append(group)
+                u = hot_search["unique"]
+                sp = u.get("speedup_p50")
+                print(
+                    f"[bench] search size={size}: build={cold_build_ms}ms size={index_size_bytes/1024:.1f}KiB "
+                    f"inc={incremental_update_ms}ms unique_P50/P95={u['candidate']['p50_ms']}/{u['candidate']['p95_ms']}ms "
+                    f"speedup={sp}x mismatch={mismatch_count}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            finally:
+                for mod, orig_date in orig_dates:
+                    mod.date = orig_date
+
+    return {
+        "benchmark": "search",
+        "seed": seed,
+        "ref_date": ref_date.isoformat(),
+        "warmup": warmup,
+        "runs": runs,
+        "cli_runs": cli_runs,
+        "sizes": sizes,
+        "environment": collect_environment(),
+        "sources": sources,
+        "search_groups": search_groups,
+    }
+
+
+def format_search_summary(report: dict) -> str:
+    lines = [
+        f"Project Memory Search Benchmark (seed={report['seed']}, ref_date={report['ref_date']}, warmup={report['warmup']}, runs={report['runs']})",
+        f"环境: {report['environment']['platform']} | Python {report['environment']['python_version']} | SQLite {report['environment']['sqlite_version']} (FTS5={report['environment']['sqlite_fts5']}, trigram={report['environment']['sqlite_fts5_trigram']})",
+        "",
+        "| 任务数 | 查询类型 | 候选热检索 P50/P95 (ms) | 基线 P50/P95 (ms) | Speedup (P50) | 差异数 | 建库 / 增量 (ms) / 索引 (KiB) |",
+        "|---:|---|---:|---:|---:|---:|---|",
+    ]
+    for group in report["search_groups"]:
+        meta_str = f"{group['cold_build_ms']} / {group['incremental_update_ms']} / {group['index_size_bytes'] / 1024:.1f}"
+        for qtype in ("unique", "common", "combined"):
+            item = group["hot_search"][qtype]
+            c = item["candidate"]
+            b = item.get("baseline")
+            b_str = f"{b['p50_ms']} / {b['p95_ms']}" if b else "-"
+            sp = f"{item.get('speedup_p50')}x" if item.get("speedup_p50") is not None else "-"
+            lines.append(
+                f"| {group['size']} | {qtype} | {c['p50_ms']} / {c['p95_ms']} | {b_str} | {sp} | {group['mismatch_count']} | {meta_str if qtype == 'unique' else ''} |"
+            )
+    return "\n".join(lines)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bench_memory.py", description="Project Memory benchmark runner.")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1132,6 +1401,18 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--memory-days", type=int, default=105)
     scan.add_argument("--ref-date", type=date.fromisoformat, default=DEFAULT_REF_DATE)
     scan.add_argument("--report", type=Path, help="Path to write full JSON benchmark report.")
+
+    search = subparsers.add_parser("search", help="Run memory search index build, hot query, and CLI benchmarks.")
+    search.add_argument("--baseline", type=Path, help="Path to baseline project_memory.py snapshot.")
+    search.add_argument("--candidate", type=Path, default=DEFAULT_CANDIDATE, help="Path to candidate project_memory.py.")
+    search.add_argument("--sizes", type=int, nargs="+", default=[1000, 10000, 100000], help="Memory task counts.")
+    search.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    search.add_argument("--warmup", type=int, default=5)
+    search.add_argument("--runs", type=int, default=30)
+    search.add_argument("--cli-runs", type=int, default=5)
+    search.add_argument("--memory-days", type=int, default=105)
+    search.add_argument("--ref-date", type=date.fromisoformat, default=DEFAULT_REF_DATE)
+    search.add_argument("--report", type=Path, help="Path to write full JSON benchmark report.")
     return parser
 
 
@@ -1159,6 +1440,24 @@ def main(argv: list[str] | None = None) -> int:
             report_path.parent.mkdir(parents=True, exist_ok=True)
             report_path.write_bytes((json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
         print(format_scan_summary(report))
+        return 0
+    if args.command == "search":
+        report = run_search_benchmark(
+            baseline_path=args.baseline,
+            candidate_path=args.candidate,
+            sizes=args.sizes,
+            seed=args.seed,
+            warmup=args.warmup,
+            runs=args.runs,
+            cli_runs=args.cli_runs,
+            memory_days=args.memory_days,
+            ref_date=args.ref_date,
+        )
+        if args.report:
+            report_path = args.report.resolve()
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_bytes((json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        print(format_search_summary(report))
         return 0
     return 1
 

@@ -349,6 +349,54 @@ class BenchMemoryTests(unittest.TestCase):
 
         self.assertIn("最慢", proc.stdout)
 
+    def test_search_cli_verifies_output_parity_and_reports_build_hot_and_cli_metrics(self):
+        report_path = self.tmp / "search-report.json"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(BENCH_SCRIPT),
+                "search",
+                "--baseline",
+                str(CANDIDATE_SCRIPT),
+                "--candidate",
+                str(CANDIDATE_SCRIPT),
+                "--sizes",
+                "120",
+                "--seed",
+                "812",
+                "--warmup",
+                "1",
+                "--runs",
+                "3",
+                "--cli-runs",
+                "2",
+                "--report",
+                str(report_path),
+            ],
+            cwd=REPO,
+            capture_output=True,
+            encoding="utf-8",
+            check=True,
+        )
+        self.assertTrue(report_path.is_file())
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertEqual(report["benchmark"], "search")
+        self.assertEqual(len(report["search_groups"]), 1)
+        group = report["search_groups"][0]
+        self.assertEqual(group["size"], 120)
+        self.assertEqual(group["mismatch_count"], 0)
+        self.assertGreater(group["index_size_bytes"], 0)
+        self.assertGreater(group["cold_build_ms"], 0.0)
+        self.assertGreater(group["incremental_update_ms"], 0.0)
+        for qtype in ("unique", "common", "combined"):
+            self.assertIn(qtype, group["hot_search"])
+            self.assertEqual(len(group["hot_search"][qtype]["candidate"]["samples_ms"]), 3)
+            self.assertEqual(len(group["hot_search"][qtype]["baseline"]["samples_ms"]), 3)
+            self.assertIn("speedup_p50", group["hot_search"][qtype])
+        self.assertEqual(len(group["cli_search"]["unique"]["candidate"]["samples_ms"]), 2)
+        self.assertIn("speedup", proc.stdout.lower())
+
 
 if __name__ == "__main__":
     unittest.main()
