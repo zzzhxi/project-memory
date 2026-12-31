@@ -12,7 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 PARSER_VERSION = 4
 INDEX_FILENAME = "index.sqlite3"
 BUSY_TIMEOUT_MS = 200
@@ -120,6 +120,7 @@ def _create_schema(conn):
             file_date TEXT,
             size INTEGER NOT NULL,
             mtime_ns INTEGER NOT NULL,
+            identity TEXT NOT NULL,
             content_sha256 TEXT NOT NULL,
             generation INTEGER NOT NULL
         );
@@ -141,7 +142,8 @@ def _create_schema(conn):
             task_type TEXT,
             type_explicit INTEGER NOT NULL,
             gov_events_json TEXT NOT NULL,
-            claims_json TEXT NOT NULL
+            claims_json TEXT NOT NULL,
+            has_reference INTEGER NOT NULL
         );
         CREATE INDEX idx_files_order ON files(source_rank ASC, sort_key DESC);
         CREATE INDEX idx_sections_file ON sections(file_id, section_order);
@@ -162,103 +164,118 @@ def _create_schema(conn):
     """)
 
 
+# Keep potential reference-only hits in the second-stage ranking, even if
+# they have no lexical overlap with the original query.
+REFERENCE_HINT = re.compile(r"[0-9a-f]{7}|\d{4}-\d\d-\d\d")
+
+
+def _directory_snapshots(directory):
+    """Batch Windows metadata, falling back to per-file checks for missing entries."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    import struct
+
+    # FILE_ID_BOTH_DIR_INFO (winbase.h), up to the variable UTF-16 filename.
+    header = struct.Struct("<I20xqqq8xII32xQ")
+    data = ctypes.create_string_buffer(65536)
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = api.CreateFileW
+    create.restype = ctypes.c_void_p
+    # FILE_LIST_DIRECTORY, share read/write/delete, OPEN_EXISTING,
+    # FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT.
+    handle = ctypes.c_void_p(create(str(directory), 1, 7, None, 3, 0x02200000, None))
+    if handle.value == ctypes.c_void_p(-1).value:
+        return None
+    result = {}
+    try:
+        while api.GetFileInformationByHandleEx(handle, 10, data, len(data)):
+            pos = 0
+            while True:
+                step, write, change, size, attrs, length, inode = header.unpack_from(data, pos)
+                start = pos + header.size
+                if length % 2 or start + length > len(data):
+                    return None
+                if not attrs & 0x410:  # skip directories and reparse points
+                    if not change or not inode:
+                        return None
+                    name = data[start:start + length].decode("utf-16-le", "surrogatepass")
+                    mtime_ns = (write - 116444736000000000) * 100  # FILETIME to Unix nanoseconds
+                    result[name] = (size, mtime_ns, f"{inode}:{change}")
+                if not step:
+                    break
+                if step < header.size + length or pos + step + header.size > len(data):
+                    return None
+                pos += step
+        if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+            return None
+    finally:
+        api.CloseHandle(handle)
+    return result
+
+
+def _identity(path, st):
+    if os.name != "nt":
+        return f"{st.st_dev}:{st.st_ino}:{st.st_ctime_ns}"
+
+    # Windows st_ctime is creation time. FILE_BASIC_INFO.ChangeTime also
+    # changes for in-place edits followed by restoring the old LastWriteTime.
+    import ctypes
+    import msvcrt
+
+    with path.open("rb") as stream:
+        info = (ctypes.c_longlong * 5)()
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+        if ctypes.windll.kernel32.GetFileInformationByHandleEx(handle, 0, ctypes.byref(info), ctypes.sizeof(info)):
+            if info[3]:
+                return f"{st.st_ino}:{info[3]}"
+        return "sha256:" + hashlib.sha256(stream.read()).hexdigest()
+
+
 def _collect_live_files(project, today=None):
-    """Enumerate all authoritative Markdown files in memory/ and memory/archive/ reusing scandir stats."""
-    today = today or date.today()
+    """Use the same file selection and logical names as direct Markdown reads."""
     live = {}
-    memory_dir = project.memory
-    if not memory_dir.is_dir():
-        return live
-    try:
-        if memory_dir.resolve() != memory_dir:
-            return live
-    except (OSError, RuntimeError):
-        return live
+    today = today or date.today()
 
-    try:
-        with os.scandir(memory_dir) as scanner:
-            for entry in scanner:
-                name = entry.name
-                if name == "MEMORY.md":
-                    path = Path(entry.path)
-                    try:
-                        st = entry.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    if project._file_is_safe(path, st):
-                        live["MEMORY.md"] = {
-                            "path": path,
-                            "rel_path": "MEMORY.md",
-                            "source_kind": "summary",
-                            "source_rank": 0,
-                            "sort_key": "MEMORY.md",
-                            "file_date": None,
-                            "size": st.st_size,
-                            "mtime_ns": st.st_mtime_ns,
-                        }
-                elif len(name) == 13 and name.endswith(".md"):
-                    try:
-                        log_date = date.fromisoformat(name[:-3])
-                    except ValueError:
-                        continue
-                    if log_date > today:
-                        continue
-                    path = Path(entry.path)
-                    try:
-                        st = entry.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    if project._file_is_safe(path, st):
-                        live[name] = {
-                            "path": path,
-                            "rel_path": name,
-                            "source_kind": "daily",
-                            "source_rank": 1,
-                            "sort_key": name,
-                            "file_date": log_date.isoformat(),
-                            "size": st.st_size,
-                            "mtime_ns": st.st_mtime_ns,
-                        }
-    except OSError:
-        return live
+    def add(path, name, rank, day, snapshot=None):
+        if snapshot is None:
+            st = path.lstat()
+            if not project._file_is_safe(path, st):
+                return
+            snapshot = st.st_size, st.st_mtime_ns, _identity(path, st)
+        size, mtime_ns, identity = snapshot
+        live[name] = {
+            "path": path, "rel_path": name, "source_kind": ("summary", "daily", "archive")[rank],
+            "source_rank": rank, "sort_key": path.name, "file_date": day,
+            "size": size, "mtime_ns": mtime_ns, "identity": identity,
+        }
 
-    archive_dir = memory_dir / "archive"
-    if archive_dir.is_dir():
-        try:
-            archive_ok = archive_dir.resolve() == archive_dir
-        except (OSError, RuntimeError):
-            archive_ok = False
-        if archive_ok:
+    # Use each complete directory snapshot as the file list too. Incomplete
+    # or unsupported enumeration falls back to the direct reader's iterators.
+    for archive in (False, True):
+        directory = project.memory / "archive" if archive else project.memory
+        if not directory.is_dir() or directory.resolve() != directory:
+            continue
+        snapshots = _directory_snapshots(directory)
+        if not archive:
+            if summary := project.summary_file():
+                add(summary, "MEMORY.md", 0, None, (snapshots or {}).get("MEMORY.md"))
+            if snapshots is None:
+                for day, path in project.dated_logs(today):
+                    add(path, path.name, 1, day.isoformat())
+                continue
+        entries = snapshots.items() if snapshots is not None else ((p.name, None) for p in project.archive_files())
+        for name, snapshot in entries:
+            if not name.endswith(".md") or (not archive and len(name) != 13):
+                continue
             try:
-                with os.scandir(archive_dir) as scanner:
-                    for entry in scanner:
-                        name = entry.name
-                        if not name.endswith(".md"):
-                            continue
-                        path = Path(entry.path)
-                        try:
-                            st = entry.stat(follow_symlinks=False)
-                        except OSError:
-                            continue
-                        if not project._file_is_safe(path, st):
-                            continue
-                        try:
-                            file_date = date.fromisoformat(name[:-3]).isoformat()
-                        except ValueError:
-                            file_date = None
-                        rel = f"archive/{name}"
-                        live[rel] = {
-                            "path": path,
-                            "rel_path": rel,
-                            "source_kind": "archive",
-                            "source_rank": 2,
-                            "sort_key": name,
-                            "file_date": file_date,
-                            "size": st.st_size,
-                            "mtime_ns": st.st_mtime_ns,
-                        }
-            except OSError:
-                pass
+                day = date.fromisoformat(name[:-3])
+            except ValueError:
+                day = None
+            if archive:
+                add(directory / name, f"archive/{name}", 2, day.isoformat() if day else None, snapshot)
+            elif day and day <= today:
+                add(directory / name, name, 1, day.isoformat(), snapshot)
     return live
 
 
@@ -267,9 +284,11 @@ def _parse_file_for_index(project, hooks_mod, file_info):
     path = file_info["path"]
     for _ in range(2):
         st_before = path.stat()
+        identity = _identity(path, st_before)
         raw_bytes = path.read_bytes()
         st_after = path.stat()
-        if st_before.st_size == st_after.st_size and st_before.st_mtime_ns == st_after.st_mtime_ns:
+        if (st_before.st_size == st_after.st_size == len(raw_bytes)
+                and st_before.st_mtime_ns == st_after.st_mtime_ns and identity == _identity(path, st_after)):
             break
     else:
         raise _SnapshotChanged(file_info["rel_path"])
@@ -318,6 +337,8 @@ def _parse_file_for_index(project, hooks_mod, file_info):
     occ_counts = {}
     parsed_sections = []
     for order, (display_title, heading_num, heading_line, body_lines, explicit_ids) in enumerate(sections):
+        if heading_line is None and not any(line.strip() for _, line in body_lines):
+            continue
         all_lines = ([heading_line] if heading_line is not None else []) + [line for _, line in body_lines]
         folded = "\n".join(all_lines).casefold()
         start_line = heading_num if heading_num is not None else (body_lines[0][0] if body_lines else 1)
@@ -363,11 +384,13 @@ def _parse_file_for_index(project, hooks_mod, file_info):
             1 if sig["type_explicit"] else 0,
             gov_events_json,
             claims_json,
+            int(bool(REFERENCE_HINT.search(folded))),
         ))
 
     return {
         "size": st_after.st_size,
         "mtime_ns": st_after.st_mtime_ns,
+        "identity": identity,
         "content_sha256": content_sha256,
         "has_null_bytes": b"\x00" in raw_bytes,
         "sections": parsed_sections,
@@ -380,8 +403,8 @@ def _insert_file_data(conn, file_info, parsed, generation, *, reverse_insert=Fal
         """
         INSERT INTO files (
             rel_path, source_kind, source_rank, sort_key, file_date,
-            size, mtime_ns, content_sha256, generation
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            size, mtime_ns, identity, content_sha256, generation
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             file_info["rel_path"],
@@ -391,6 +414,7 @@ def _insert_file_data(conn, file_info, parsed, generation, *, reverse_insert=Fal
             file_info["file_date"],
             parsed["size"],
             parsed["mtime_ns"],
+            parsed["identity"],
             parsed["content_sha256"],
             generation,
         ),
@@ -404,8 +428,8 @@ def _insert_file_data(conn, file_info, parsed, generation, *, reverse_insert=Fal
                 file_id, section_order, start_line, end_line, display_title,
                 heading_num, heading_line, body_json, folded_text, content_sha256,
                 task_id, id_kind, explicit_ids_json,
-                task_type, type_explicit, gov_events_json, claims_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                task_type, type_explicit, gov_events_json, claims_json, has_reference
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (file_id, *sec),
         )
@@ -614,9 +638,9 @@ def _load_valid_meta(conn):
 def _sync_open_connection(conn, project, hooks_mod, live, meta):
     """Incrementally sync an open validated index connection with live workspace files."""
     existing_rows = {
-        rel: (fid, size, mtime_ns, sha)
-        for fid, rel, size, mtime_ns, sha in conn.execute(
-            "SELECT id, rel_path, size, mtime_ns, content_sha256 FROM files"
+        rel: (fid, size, mtime_ns, identity, sha)
+        for fid, rel, size, mtime_ns, identity, sha in conn.execute(
+            "SELECT id, rel_path, size, mtime_ns, identity, content_sha256 FROM files"
         ).fetchall()
     }
     indexed_at_ns = meta["indexed_at_ns"]
@@ -629,8 +653,8 @@ def _sync_open_connection(conn, project, hooks_mod, live, meta):
     for rel, info in live.items():
         if rel not in existing_rows:
             continue
-        fid, db_size, db_mtime, db_sha = existing_rows[rel]
-        if info["size"] != db_size or info["mtime_ns"] != db_mtime:
+        fid, db_size, db_mtime, db_identity, db_sha = existing_rows[rel]
+        if (info["size"], info["mtime_ns"], info["identity"]) != (db_size, db_mtime, db_identity):
             modified.append((fid, rel, db_sha, False))
             continue
         # Racy-clean and clock-rollback guard: verify content digest when mtime is near/ahead
@@ -670,8 +694,8 @@ def _sync_open_connection(conn, project, hooks_mod, live, meta):
         for fid, rel, parsed, content_changed in parsed_modified:
             if not content_changed:
                 conn.execute(
-                    "UPDATE files SET size = ?, mtime_ns = ?, generation = ? WHERE id = ?",
-                    (parsed["size"], parsed["mtime_ns"], next_gen, fid),
+                    "UPDATE files SET size = ?, mtime_ns = ?, identity = ?, generation = ? WHERE id = ?",
+                    (parsed["size"], parsed["mtime_ns"], parsed["identity"], next_gen, fid),
                 )
             else:
                 _delete_file_rows(conn, fid)
@@ -932,11 +956,11 @@ def search_indexed(project, hooks_mod, terms, since=None):
     return header + "\n\n".join(parts)
 
 
-def check_stale_files_readonly(conn, live, meta):
+def check_stale_files_readonly(conn, live, meta, *, verify_all=False):
     """Compare live files against an open readonly index, including racy-clean/rollback SHA-256 verification."""
     db_files = {
-        rel: (sz, mt, sha)
-        for rel, sz, mt, sha in conn.execute("SELECT rel_path, size, mtime_ns, content_sha256 FROM files").fetchall()
+        rel: (sz, mt, identity, sha)
+        for rel, sz, mt, identity, sha in conn.execute("SELECT rel_path, size, mtime_ns, identity, content_sha256 FROM files").fetchall()
     }
     indexed_at_ns = meta["indexed_at_ns"]
     now_ns = time.time_ns()
@@ -946,12 +970,12 @@ def check_stale_files_readonly(conn, live, meta):
     for rel, info in live.items():
         if rel not in db_files:
             continue
-        db_size, db_mtime, db_sha = db_files[rel]
-        if info["size"] != db_size or info["mtime_ns"] != db_mtime:
+        db_size, db_mtime, db_identity, db_sha = db_files[rel]
+        if (info["size"], info["mtime_ns"], info["identity"]) != (db_size, db_mtime, db_identity):
             modified.append(rel)
             continue
         if (
-            abs(indexed_at_ns - info["mtime_ns"]) <= RACY_CLEAN_WINDOW_NS
+            verify_all or abs(indexed_at_ns - info["mtime_ns"]) <= RACY_CLEAN_WINDOW_NS
             or info["mtime_ns"] > indexed_at_ns
             or now_ns < indexed_at_ns
         ):
@@ -1003,53 +1027,37 @@ def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=N
             else:
                 _sync_open_connection(conn, project, hooks_mod, live, meta)
 
-        total_docs = conn.execute("SELECT COUNT(*) FROM sections").fetchone()[0]
-        tri_terms = _trigram_eligible_needles([t.casefold() for t in (fts_terms or [])])
-        # Narrow by FTS, but never truncate before replay filters out
-        # invalidated records and promotes superseded ones.
-        if total_docs > 2000 and tri_terms:
-            fts_or = " OR ".join('"' + t.replace('"', '""') + '"' for t in dict.fromkeys(tri_terms[:16]))
-            where_parts = ["sections_fts MATCH ?"]
-            params = [fts_or]
-            if since is not None:
-                where_parts.append("(f.source_rank = 0 OR f.file_date IS NULL OR f.file_date >= ?)")
-                params.append(since.isoformat())
-            rows = conn.execute(
-                f"""
-                SELECT
-                    s.task_id, s.id_kind, s.explicit_ids_json,
-                    f.rel_path, f.file_date, f.source_rank,
-                    s.section_order, s.start_line, s.end_line,
-                    s.display_title, s.heading_num, s.heading_line, s.body_json
-                FROM sections_fts
-                JOIN sections s ON s.id = sections_fts.rowid
-                JOIN files f ON f.id = s.file_id
-                WHERE {' AND '.join(where_parts)}
-                ORDER BY f.source_rank ASC, f.sort_key DESC, s.section_order ASC
-                """,
-                params,
-            ).fetchall()
-        else:
-            params = []
-            where = ""
-            if since is not None:
-                where = "WHERE f.source_rank = 0 OR f.file_date IS NULL OR f.file_date >= ?"
-                params.append(since.isoformat())
-
-            rows = conn.execute(
-                f"""
-                SELECT
-                    s.task_id, s.id_kind, s.explicit_ids_json,
-                    f.rel_path, f.file_date, f.source_rank,
-                    s.section_order, s.start_line, s.end_line,
-                    s.display_title, s.heading_num, s.heading_line, s.body_json
-                FROM sections s
-                JOIN files f ON f.id = s.file_id
-                {where}
-                ORDER BY f.source_rank ASC, f.sort_key DESC, s.section_order ASC
-                """,
-                params,
-            ).fetchall()
+        filters, params = [], []
+        if since is not None:
+            filters.append("(f.source_rank = 0 OR f.file_date IS NULL OR f.file_date >= ?)")
+            params.append(since.isoformat())
+        scope = " FROM sections s JOIN files f ON f.id = s.file_id"
+        where = " WHERE " + " AND ".join(filters) if filters else ""
+        total_docs = conn.execute("SELECT COUNT(*)" + scope + where, params).fetchone()[0]
+        terms = list(dict.fromkeys(t.casefold() for t in (fts_terms or []) if t))
+        # Narrow only with a complete superset of scoring evidence. Never
+        # truncate the disjunction or discard short grams and linked tasks.
+        if (total_docs > 2000 and 0 < len(terms) <= 128 and not any("\x00" in t for t in terms)
+                and not conn.execute("SELECT 1 FROM meta WHERE key='has_null_bytes' AND value='1'").fetchone()):
+            clauses = ["s.has_reference = 1"]
+            long_terms = [t for t in terms if len(t) >= 3]
+            if long_terms:
+                clauses.append("s.id IN (SELECT rowid FROM sections_fts WHERE sections_fts MATCH ?)")
+                params.append(" OR ".join('"' + t.replace('"', '""') + '"' for t in long_terms))
+            for term in terms:
+                if len(term) < 3:
+                    clauses.append("instr(s.folded_text, ?) > 0")
+                    params.append(term)
+            filters.append("(" + " OR ".join(clauses) + ")")
+        where = " WHERE " + " AND ".join(filters) if filters else ""
+        rows = conn.execute(
+            """SELECT s.task_id, s.id_kind, s.explicit_ids_json,
+                      f.rel_path, f.file_date, f.source_rank,
+                      s.section_order, s.start_line, s.end_line,
+                      s.display_title, s.heading_num, s.heading_line, s.body_json"""
+            + scope + where + " ORDER BY f.source_rank ASC, f.sort_key DESC, s.section_order ASC",
+            params,
+        ).fetchall()
     except Exception:
         return None
     finally:

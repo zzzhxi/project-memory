@@ -827,8 +827,8 @@ def recall_tasks(
     today = today or date.today()
     qinfo = analyze_query(query, file_filters=file_filters, project=project)
     fts_terms = [
-        t for t in (*qinfo["strict_entities"], *qinfo["file_filters"], *qinfo["inline_files"], *qinfo["cjk_spans"])
-        if len(t) >= 3 and "\x00" not in t and "\n" not in t and "\r" not in t
+        *qinfo["ascii_tokens"], *qinfo["strict_entities"], *qinfo["cjk_terms"], *qinfo["cjk_spans"],
+        *(path.rsplit("/", 1)[-1] for path in (*qinfo["file_filters"], *qinfo["inline_files"])),
     ]
     raw_tasks, total_corpus_docs, candidate_source = _load_all_tasks(
         project, hooks_mod, since=since, use_index=use_index, today=today, fts_terms=fts_terms, readonly=readonly,

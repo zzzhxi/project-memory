@@ -119,6 +119,22 @@ class ReleaseFixTests(unittest.TestCase):
         self.assertEqual(self.db.read_bytes(), before)
         self.assertEqual(json.loads(self.p.doctor(as_json=True))["git"]["status"], "runtime_exposed")
 
+    def test_large_corpus_recall_equivalence(self):
+        main = task(A, "订单导出异常", "修复订单导出，处理超时。src\\export.py")
+        extra = task(B, "related", f"see {A}")
+        for n in (1999, 2000, 2001):
+            self.log.write_bytes((main + extra + "## noise\nother\n" * (n - 2)).encode())
+            self.assertEqual(self.p.reindex()["sections"], n)
+            for query, files in [("订单导出超时", None), ("继续", ["src/export.py"])]:
+                with self.subTest(n=n, query=query):
+                    def run(use_index):
+                        return self.recall.recall_tasks(self.p, hooks, query, file_filters=files,
+                                                        use_index=use_index, include_explain=True)
+                    indexed, direct = run(True), run(False)
+                    self.assertEqual(indexed["candidate_source"], "index")
+                    self.assertTrue(direct["results"])
+                    self.assertEqual(indexed["results"], direct["results"])
+
     def test_ambiguous_suppression_stays_hidden(self):
         self.p.govern("suppress", target_id=A, reason="test", apply=True)
         archive = self.p.memory / "archive"
@@ -130,6 +146,35 @@ class ReleaseFixTests(unittest.TestCase):
             self.assertIn({"task_id": A, "reason": "ambiguous_task_id"}, payload["filtered_out"])
             history = json.loads(self.p.recall("alphafoo", use_index=indexed, include_history=True, as_json=True))
             self.assertEqual(history["results"][0]["governance"]["status"], "ambiguous")
+
+    def test_index_detects_old_same_metadata_replacement(self):
+        stamp = 1_600_000_000_000_000_000
+        os.utime(self.log, ns=(stamp, stamp))
+        self.p.reindex()
+        other = self.p.root / "copy"
+        other.write_bytes(self.log.read_bytes().replace(b"alphafoo", b"betatest"))
+        os.utime(other, ns=(stamp, stamp))
+        other.replace(self.log)
+        self.assertEqual(json.loads(self.p.doctor(as_json=True))["index"]["state"], "stale")
+        self.assertEqual(self.p.search(["alphafoo"]), self.p.search_direct(["alphafoo"]))
+        self.assertEqual(self.p.search(["betatest"]), self.p.search_direct(["betatest"]))
+        self.assertEqual(json.loads(self.p.doctor(as_json=True))["index"]["state"], "ready")
+        self.log.write_bytes(self.log.read_bytes().replace(b"betatest", b"gammatag"))
+        os.utime(self.log, ns=(stamp, stamp))
+        self.assertEqual(json.loads(self.p.doctor(as_json=True))["index"]["state"], "stale")
+        self.assertEqual(self.p.search(["gammatag"]), self.p.search_direct(["gammatag"]))
+        self.assertEqual(json.loads(self.p.doctor(as_json=True))["index"]["state"], "ready")
+
+    def test_bulk_metadata_matches_individual_file_checks(self):
+        idx = hooks._load_memory_index()
+        archive = self.p.memory / "archive"
+        archive.mkdir()
+        for i in range(500):
+            (archive / f"导出记录-{i}.md").write_bytes(b"## hello\n" + b"a" * i)
+        live = idx._collect_live_files(self.p)
+        self.assertEqual(len(live), 501)
+        with patch.object(idx, "_directory_snapshots", return_value=None):
+            self.assertEqual(live, idx._collect_live_files(self.p))
 
     def test_damaged_fence_blocks_append(self):
         before = b"## old\n~~~python\nprint(1)\n"
@@ -162,6 +207,12 @@ class ReleaseFixTests(unittest.TestCase):
         for indexed in (True, False):
             hit = self.recall.recall_tasks(self.p, hooks, "legacyXYZ", use_index=indexed)["results"][0]
             self.assertEqual(self.recall.expand_task(self.p, hooks, hit["task_id"])["source"], hit["source"])
+
+    def test_summary_casing_agrees_with_filesystem(self):
+        (self.p.memory / "memory.md").write_text("# summaryTopic\nexample", encoding="utf8")
+        self.assertEqual(self.p.search(["summaryTopic"]), self.p.search_direct(["summaryTopic"]))
+        if self.summary.exists():
+            self.assertIn("example", self.p.search(["summaryTopic"]))
 
     def test_drafts_reject_reserved_metadata(self):
         before = self.log.read_bytes()

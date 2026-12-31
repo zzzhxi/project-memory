@@ -1287,7 +1287,7 @@ def _inspect_index_readonly(project, hooks_mod, *, today=None):
         # Compare indexed files with live files (including racy-clean/rollback SHA-256 check) without mutating DB
         live = idx._collect_live_files(project, today=today)
         meta = idx._load_valid_meta(conn)
-        stale = idx.check_stale_files_readonly(conn, live, meta)
+        stale = idx.check_stale_files_readonly(conn, live, meta, verify_all=True)
         db_file_count = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
         stale_parts = []
         if stale["added"]:
