@@ -300,7 +300,13 @@ class GovernanceSafetyTests(unittest.TestCase):
         from threading import Event
 
         original = hooks._load_memory_index()._parse_file_for_index
-        started, release = Event(), Event()
+        started, release, waiting = Event(), Event(), Event()
+        original_lock = hooks.append_lock
+
+        def watch_lock(path):
+            if started.is_set() and path.name == ".index.lock":
+                waiting.set()
+            return original_lock(path)
 
         def hold_snapshot(*args):
             data = original(*args)
@@ -309,12 +315,25 @@ class GovernanceSafetyTests(unittest.TestCase):
             return data
 
         token = self.purge()["confirm_token"]
-        with patch.object(hooks._load_memory_index(), "_parse_file_for_index", hold_snapshot):
+        purge = hooks._load_memory_purge()
+        plan = purge._plan
+
+        def check_snapshot(*args):
+            self.assertTrue(release.is_set(), "confirmation must wait for index publication")
+            return plan(*args)
+
+        with (patch.object(hooks._load_memory_index(), "_parse_file_for_index", hold_snapshot),
+              patch.object(purge, "_plan", check_snapshot)):
             with ThreadPoolExecutor(2) as pool:
                 rebuilding = pool.submit(self.p.reindex)
                 self.assertTrue(started.wait(10))
-                clearing = pool.submit(self.purge, A, token)
-                release.set()
+                with patch.object(hooks, "append_lock", watch_lock):
+                    clearing = pool.submit(self.purge, A, token)
+                    try:
+                        self.assertTrue(waiting.wait(5))
+                        self.assertFalse(clearing.done())
+                    finally:
+                        release.set()
                 rebuilding.result(timeout=15)
                 with self.assertRaises(ValueError):
                     clearing.result(timeout=15)

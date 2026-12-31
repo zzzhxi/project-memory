@@ -412,6 +412,21 @@ def run(project, hooks, gov, tid, *, reason, include_summary=False, confirm_toke
         raise ValueError("永久清除必须提供完整任务标识与 --reason。")
     tid = tid.strip()
     _check_dirs(project, hooks)
+    if confirm_token is None:
+        return _process(project, hooks, gov, tid, reason, include_summary, None, today)
+    # Never inventory an index generation while it is being built. The
+    # authoritative plan and its token are both evaluated under these locks.
+    project.ensure_runtime()
+    with (
+        hooks.append_lock(project.runtime / ".draft.lock"),
+        hooks.append_lock(project.memory / ".append.lock"),
+        hooks.append_lock(project.runtime / ".index.lock"),
+    ):
+        _check_dirs(project, hooks)
+        return _process(project, hooks, gov, tid, reason, include_summary, confirm_token, today)
+
+
+def _process(project, hooks, gov, tid, reason, include_summary, confirm_token, today):
     pending = _load_pending(project, hooks, tid, include_summary)
     if pending:
         plan = pending["plan"]
@@ -438,23 +453,10 @@ def run(project, hooks, gov, tid, *, reason, include_summary=False, confirm_toke
         return payload
     if confirm_token.strip() != token:
         raise ValueError("永久清除确认口令不匹配或文件已变化，请重新预览。")
-    _check_dirs(project, hooks)
-    project.ensure_runtime()
-    with (
-        hooks.append_lock(project.runtime / ".draft.lock"),
-        hooks.append_lock(project.memory / ".append.lock"),
-        hooks.append_lock(project.runtime / ".index.lock"),
-    ):
-        _check_dirs(project, hooks)
-        current = _load_pending(project, hooks, tid, include_summary)
-        if pending != current:
-            raise ValueError("清除事务已变化，请重新预览。")
-        if not current:
-            locked, _ = _plan(project, hooks, gov, tid, include_summary, today)
-            if _token(locked) != token:
-                raise ValueError("记忆在等待锁期间已变化，请重新预览。")
-            current = {"phase": "rewriting", "target_id": tid, "plan": plan, "token": token}
-            _save(project, hooks, current)
-        payload["applied_summary"] = _execute(project, hooks, current, today, resuming=bool(pending))
+    record = pending
+    if not record:
+        record = {"phase": "rewriting", "target_id": tid, "plan": plan, "token": token}
+        _save(project, hooks, record)
+    payload["applied_summary"] = _execute(project, hooks, record, today, resuming=bool(pending))
     payload["mode"] = "applied"
     return payload
