@@ -386,7 +386,8 @@ def _execute(project, hooks, record, today, *, resuming):
                 raise OSError(f"发现新的匹配草稿 {path.name}，请核对后恢复。")
         elif kind != "index" or not impact["index"]:
             raise OSError(f"发现额外的索引或临时文件 {path.name}，请核对后恢复。")
-    if impact["index"]:
+    rebuild = bool(impact["index"]) and project.runtime_git_safe()
+    if rebuild:
         try:
             idx = hooks._load_memory_index()
             if idx is None:
@@ -401,7 +402,7 @@ def _execute(project, hooks, record, today, *, resuming):
         "preserved_replacements": preserved,
         "removed_runtime_files": [e["path"] for k in ("drafts", *CACHE) for e in impact[k]
                                   if e["delete"] and e["path"] not in preserved],
-        "index_rebuilt_clean": bool(impact["index"]),
+        "index_rebuilt_clean": rebuild,
     }
 
 

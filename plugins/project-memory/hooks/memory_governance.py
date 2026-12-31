@@ -1334,7 +1334,9 @@ def build_doctor_report(project, hooks_mod, *, today=None):
     workspace_state = "disabled" if disabled else ("enabled" if available else "unavailable")
 
     git_line = project.git_status() if available else "Git：未检查（工作区未启用）"
-    if "不是 Git 仓库" in git_line or "Git 不可用" in git_line:
+    if ".hook-state" in git_line:
+        git_code = "runtime_exposed"
+    elif "不是 Git 仓库" in git_line or "Git 不可用" in git_line:
         git_code = "not_git_or_unavailable"
     elif "记忆目录已被忽略" in git_line:
         git_code = "ignored"

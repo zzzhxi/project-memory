@@ -1247,6 +1247,24 @@ class ProjectMemory:
             self._sync_index_best_effort()
         return moved, skipped, archived_open
 
+    def runtime_git_safe(self):
+        """Check both prospective outputs and files already in the Git index."""
+        if not os.environ.get("GIT_DIR") and not any(
+            (base / ".git").exists() for base in (self.root, *self.root.parents)
+        ):
+            return True
+        relative = self.runtime.relative_to(self.root).as_posix()
+        files = git_output(self.root, "ls-files", "-z", "--cached", "--others",
+                           "--exclude-standard", "--", relative)
+        if not isinstance(files, bytes) or set(files.split(b"\0")) - {b"", f"{relative}/.gitignore".encode()}:
+            return False
+        names = [base + suffix for base in ("index.sqlite3", "index-" + "0"*32 + ".tmp")
+                 for suffix in ("", "-journal", "-wal", "-shm")]
+        names.extend([".index.lock", "0"*32 + ".md", "0"*64 + ".json", "purge-journal.json"])
+        probes = [f"{relative}/{name}" for name in names]
+        ignored = git_output(self.root, "check-ignore", "--no-index", "--", *probes)
+        return isinstance(ignored, bytes) and set(ignored.splitlines()) == {p.encode() for p in probes}
+
     def git_status(self):
         relative = self.memory.relative_to(self.root).as_posix()
         # A trailing slash can match "memory/*" even when a negation would
@@ -1288,6 +1306,8 @@ class ProjectMemory:
                 common_dir = (self.root / lines[1]).resolve()
                 if git_dir != common_dir:
                     text += "（当前为独立 Git worktree，记忆保存在本工作树内）"
+        if self.runtime.exists() and not self.runtime_git_safe():
+            text += "；.hook-state 有文件可被 Git 收录或无法确认忽略状态，暂停写入索引，请检查跟踪和忽略规则"
         return text
 
     def status(self):
@@ -1731,7 +1751,11 @@ class ProjectMemory:
         self.runtime.mkdir(parents=True, exist_ok=True)
         ignore = self.runtime / ".gitignore"
         if same_resolved_path(ignore) and not ignore.exists():
-            atomic_write(ignore, b"*\n")
+            try:
+                with ignore.open("xb") as stream:
+                    stream.write(b"*\n")
+            except FileExistsError:
+                pass  # Preserve a concurrently created user rule.
 
     def record_error(self, stage, reason):
         # Retain one local diagnostic. Never serialize event data, paths,
@@ -2223,6 +2247,8 @@ def prepare_draft(project, args):
     if not same_resolved_path(draft):
         raise SystemExit("Unsafe draft path.")
     project.ensure_runtime()
+    if not project.runtime_git_safe():
+        raise SystemExit(".hook-state 未确认受 Git 忽略保护，请核对跟踪和忽略规则后再准备草稿。")
     print(memory_command("append", "--file", str(draft), receipt, workspace=project.workspace))
 
 

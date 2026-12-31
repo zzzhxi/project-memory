@@ -473,6 +473,8 @@ def _serialized_writer(fn):
         if not hooks_mod.same_resolved_path(project.runtime):
             raise OSError("Unsafe runtime directory")
         project.ensure_runtime()
+        if not project.runtime_git_safe():
+            raise OSError(".hook-state 未确认受 Git 忽略保护，已暂停索引写入。")
         if pending.exists():
             raise OSError("永久清除尚未完成，请先运行 doctor。")
         with hooks_mod.append_lock(project.runtime / ".index.lock"):
