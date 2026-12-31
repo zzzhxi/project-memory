@@ -90,6 +90,7 @@ def filesystem_root(root):
 
 _MEMORY_INDEX_CACHE = {}
 _MEMORY_RECALL_CACHE = {}
+_MEMORY_GOVERNANCE_CACHE = {}
 
 
 class _ModuleProxy:
@@ -133,6 +134,10 @@ def _load_memory_index():
 
 def _load_memory_recall():
     return _load_sibling_module("memory_recall.py", "_pm_memory_recall", _MEMORY_RECALL_CACHE)
+
+
+def _load_memory_governance():
+    return _load_sibling_module("memory_governance.py", "_pm_memory_governance", _MEMORY_GOVERNANCE_CACHE)
 
 
 def same_resolved_path(path):
@@ -1109,7 +1114,7 @@ class ProjectMemory:
             raise RuntimeError("检索索引模块 memory_index.py 缺失。")
         return idx.rebuild_index(self, _self_module())
 
-    def recall(self, query, *, files=None, limit=5, since=None, use_index=None, as_json=False):
+    def recall(self, query, *, files=None, limit=5, since=None, use_index=None, as_json=False, include_history=False):
         if use_index is None:
             use_index = os.environ.get("PM_DISABLE_INDEX") != "1"
         mod = _load_memory_recall()
@@ -1118,10 +1123,74 @@ class ProjectMemory:
         payload = mod.recall_tasks(
             self, _self_module(), query,
             file_filters=files, limit=limit, since=since, use_index=use_index,
+            include_history=include_history,
         )
         if as_json:
             return json.dumps(payload, ensure_ascii=False, indent=2)
         return mod.format_recall_text(_self_module(), payload, query)
+
+    def explain(self, query, *, files=None, limit=5, since=None, use_index=None, as_json=False, include_history=False):
+        if use_index is None:
+            use_index = os.environ.get("PM_DISABLE_INDEX") != "1"
+        recall_mod = _load_memory_recall()
+        gov_mod = _load_memory_governance()
+        if recall_mod is None or gov_mod is None:
+            raise RuntimeError("召回或治理模块缺失。")
+        payload = recall_mod.recall_tasks(
+            self, _self_module(), query,
+            file_filters=files, limit=limit, since=since, use_index=use_index,
+            include_history=include_history, include_explain=True, readonly=True,
+        )
+        if as_json:
+            return json.dumps(payload, ensure_ascii=False, indent=2)
+        return gov_mod.format_explain_text(_self_module(), payload)
+
+    def doctor(self, *, as_json=False):
+        gov_mod = _load_memory_governance()
+        if gov_mod is None:
+            raise RuntimeError("记忆治理模块 memory_governance.py 缺失。")
+        report = gov_mod.build_doctor_report(self, _self_module())
+        if as_json:
+            return json.dumps(report, ensure_ascii=False, indent=2)
+        return gov_mod.format_doctor_text(report)
+
+    def stats(self, *, as_json=False):
+        gov_mod = _load_memory_governance()
+        if gov_mod is None:
+            raise RuntimeError("记忆治理模块 memory_governance.py 缺失。")
+        report = gov_mod.build_stats_report(self, _self_module())
+        if as_json:
+            return json.dumps(report, ensure_ascii=False, indent=2)
+        return gov_mod.format_stats_text(report)
+
+    def govern(self, subaction, *, target_id=None, reason=None, by_id=None, title=None, body=None,
+               apply=False, include_summary=False, confirm_token=None, as_json=False):
+        gov_mod = _load_memory_governance()
+        if gov_mod is None:
+            raise RuntimeError("记忆治理模块 memory_governance.py 缺失。")
+        if subaction == "suggest":
+            sug = gov_mod.build_curation_suggestions(self, _self_module())
+            if as_json:
+                return json.dumps(sug, ensure_ascii=False, indent=2)
+            return gov_mod.format_curation_suggestions_text(_self_module(), sug)
+        if subaction in ("supersede", "correct", "suppress", "restore"):
+            norm_act = "supersede" if subaction == "correct" else subaction
+            payload = gov_mod.run_govern_state_change(
+                self, _self_module(), norm_act, target_id,
+                reason=reason, by_id=by_id, title=title, body=body, apply=apply,
+            )
+            if as_json:
+                return json.dumps(payload, ensure_ascii=False, indent=2)
+            return gov_mod.format_govern_state_change_text(payload)
+        if subaction == "purge":
+            payload = gov_mod.run_govern_purge(
+                self, _self_module(), target_id,
+                reason=reason, include_summary=include_summary, confirm_token=confirm_token,
+            )
+            if as_json:
+                return json.dumps(payload, ensure_ascii=False, indent=2)
+            return gov_mod.format_govern_purge_text(payload)
+        raise ValueError(f"不支持的 govern 子命令：{subaction}")
 
     def expand(self, task_id, *, as_json=False):
         mod = _load_memory_recall()
@@ -2016,8 +2085,16 @@ USAGE = (
     "       project_memory.py append --file entry.md [receipt] [--title task] [--workspace path]\n"
     "       project_memory.py append --stdin [receipt] [--title task] [--workspace path]\n"
     "       project_memory.py search keyword... [--since YYYY-MM-DD] [--no-index] [--workspace path]\n"
-    '       project_memory.py recall "question" [--file path] [--limit N] [--since YYYY-MM-DD] [--json] [--no-index] [--workspace path]\n'
+    '       project_memory.py recall "question" [--file path] [--limit N] [--since YYYY-MM-DD] [--include-history] [--json] [--no-index] [--workspace path]\n'
+    '       project_memory.py explain "question" [--file path] [--limit N] [--since YYYY-MM-DD] [--include-history] [--json] [--no-index] [--workspace path]\n'
     "       project_memory.py expand TASK_ID [--json] [--workspace path]\n"
+    "       project_memory.py govern suggest [--json] [--workspace path]\n"
+    "       project_memory.py govern supersede TASK_ID --reason TEXT [--by TASK_ID | --body TEXT] [--title TITLE] [--apply] [--json] [--workspace path]\n"
+    "       project_memory.py govern suppress TASK_ID --reason TEXT [--apply] [--json] [--workspace path]\n"
+    "       project_memory.py govern restore TASK_ID --reason TEXT [--apply] [--json] [--workspace path]\n"
+    "       project_memory.py govern purge TASK_ID --reason TEXT [--include-summary] [--confirm TOKEN] [--json] [--workspace path]\n"
+    "       project_memory.py doctor [--json] [--workspace path]\n"
+    "       project_memory.py stats [--json] [--workspace path]\n"
     "       project_memory.py reindex [--workspace path]\n"
     "       project_memory.py archive [--before YYYY-MM-DD] [--workspace path]\n"
     "       project_memory.py status [--workspace path]"
@@ -2029,7 +2106,10 @@ def parse_args(action, argv):
 
     if action == "append":
         return parse_append_args(argv)
-    if action not in ("read", "draft", "todos", "search", "recall", "expand", "reindex", "archive", "status"):
+    if action not in (
+        "read", "draft", "todos", "search", "recall", "explain", "expand",
+        "govern", "doctor", "stats", "reindex", "archive", "status",
+    ):
         raise SystemExit(USAGE)
     parser = argparse.ArgumentParser(prog=f"project_memory.py {action}")
     parser.add_argument("--workspace", type=Path)
@@ -2044,15 +2124,18 @@ def parse_args(action, argv):
             parser, argv, valued=("--workspace", "--since"), flags=("--no-index",),
         )
         return parser.parse_args([*known_options, "--", *positionals])
-    if action == "recall":
+    if action in ("recall", "explain"):
         parser.add_argument("--file", dest="files", action="append", help="Filter or prioritize a relative workspace file.")
         parser.add_argument("--limit", type=int, default=5, help="Maximum number of recalled tasks (default: 5).")
         parser.add_argument("--since", type=date.fromisoformat, help="Only include logs on or after this day.")
+        parser.add_argument("--include-history", action="store_true", help="Include superseded and invalidated history.")
         parser.add_argument("--json", dest="as_json", action="store_true", help="Output structured JSON.")
         parser.add_argument("--no-index", action="store_true", help="Bypass the SQLite index and scan Markdown directly.")
         parser.add_argument("query", nargs="+")
         known_options, positionals = split_known_options(
-            parser, argv, valued=("--workspace", "--file", "--limit", "--since"), flags=("--json", "--no-index"),
+            parser, argv,
+            valued=("--workspace", "--file", "--limit", "--since"),
+            flags=("--include-history", "--json", "--no-index"),
         )
         args = parser.parse_args([*known_options, "--", *positionals])
         if args.limit < 1:
@@ -2063,6 +2146,32 @@ def parse_args(action, argv):
     if action == "expand":
         parser.add_argument("--json", dest="as_json", action="store_true", help="Output structured JSON.")
         parser.add_argument("task_id", help="Full TASK_ID returned by recall.")
+    if action in ("doctor", "stats"):
+        parser.add_argument("--json", dest="as_json", action="store_true", help="Output structured JSON.")
+    if action == "govern":
+        parser.add_argument(
+            "subaction",
+            choices=("suggest", "supersede", "correct", "suppress", "restore", "purge"),
+            help="Governance action.",
+        )
+        parser.add_argument("target_id", nargs="?", help="Exact full TASK_ID.")
+        parser.add_argument("--reason", help="Reason / basis for governance event.")
+        parser.add_argument("--by", dest="by_id", help="Existing replacement TASK_ID for supersede.")
+        parser.add_argument("--title", help="New task title when supersede creates a replacement entry.")
+        parser.add_argument("--body", help="New task body when supersede creates a replacement entry.")
+        parser.add_argument("--apply", action="store_true", help="Execute state change (preview by default).")
+        parser.add_argument("--include-summary", action="store_true", help="Also remove target lines in MEMORY.md during purge.")
+        parser.add_argument("--confirm", dest="confirm_token", help="Confirmation token from purge preview.")
+        parser.add_argument("--json", dest="as_json", action="store_true", help="Output structured JSON.")
+        known_options, positionals = split_known_options(
+            parser, argv,
+            valued=("--workspace", "--reason", "--by", "--title", "--body", "--confirm"),
+            flags=("--apply", "--include-summary", "--json"),
+        )
+        args = parser.parse_args([*known_options, "--", *positionals])
+        if args.subaction != "suggest" and not args.target_id:
+            parser.error(f"govern {args.subaction} requires an exact TASK_ID.")
+        return args
     if action == "archive":
         parser.add_argument("--before", type=date.fromisoformat, help="Archive logs dated before this day.")
     return parser.parse_args(argv)
@@ -2219,6 +2328,12 @@ def main():
     if action == "status":
         print(project.status())
         return
+    if action == "doctor":
+        try:
+            print(project.doctor(as_json=args.as_json))
+        except (OSError, RuntimeError, ValueError) as error:
+            raise SystemExit(str(error)) from error
+        return
     if not project.available():
         raise SystemExit("Project memory is unavailable for this workspace.")
     if action == "draft":
@@ -2241,12 +2356,47 @@ def main():
                 since=args.since,
                 use_index=False if args.no_index else None,
                 as_json=args.as_json,
+                include_history=args.include_history,
+            ))
+        except (OSError, RuntimeError, ValueError) as error:
+            raise SystemExit(str(error)) from error
+    elif action == "explain":
+        try:
+            print(project.explain(
+                " ".join(args.query),
+                files=args.files,
+                limit=args.limit,
+                since=args.since,
+                use_index=False if args.no_index else None,
+                as_json=args.as_json,
+                include_history=args.include_history,
             ))
         except (OSError, RuntimeError, ValueError) as error:
             raise SystemExit(str(error)) from error
     elif action == "expand":
         try:
             print(project.expand(args.task_id, as_json=args.as_json))
+        except (OSError, RuntimeError, ValueError, LookupError) as error:
+            raise SystemExit(str(error)) from error
+    elif action == "stats":
+        try:
+            print(project.stats(as_json=args.as_json))
+        except (OSError, RuntimeError, ValueError) as error:
+            raise SystemExit(str(error)) from error
+    elif action == "govern":
+        try:
+            print(project.govern(
+                args.subaction,
+                target_id=args.target_id,
+                reason=args.reason,
+                by_id=args.by_id,
+                title=args.title,
+                body=args.body,
+                apply=args.apply,
+                include_summary=args.include_summary,
+                confirm_token=args.confirm_token,
+                as_json=args.as_json,
+            ))
         except (OSError, RuntimeError, ValueError, LookupError) as error:
             raise SystemExit(str(error)) from error
     elif action == "reindex":

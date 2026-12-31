@@ -649,7 +649,7 @@ def _match_file_filter(file_filter: str, task_files: list[str], inferred_files: 
     return any(f.casefold() == target for f in inferred_files)
 
 
-def _load_all_tasks(project, hooks_mod, *, since=None, use_index=True, today=None, fts_terms=None):
+def _load_all_tasks(project, hooks_mod, *, since=None, use_index=True, today=None, fts_terms=None, readonly=False):
     """Load task records via SQLite index when enabled/available, else via direct Markdown scan."""
     today = today or date.today()
     if use_index:
@@ -657,10 +657,10 @@ def _load_all_tasks(project, hooks_mod, *, since=None, use_index=True, today=Non
             idx = hooks_mod._load_memory_index()
             if idx is not None:
                 loaded = idx.load_recall_tasks(
-                    project, hooks_mod, since=since, today=today, fts_terms=fts_terms,
+                    project, hooks_mod, since=since, today=today, fts_terms=fts_terms, readonly=readonly,
                 )
                 if loaded is not None:
-                    return loaded["tasks"], loaded["total_docs"]
+                    return loaded["tasks"], loaded["total_docs"], "index"
         except Exception:
             pass
 
@@ -678,7 +678,7 @@ def _load_all_tasks(project, hooks_mod, *, since=None, use_index=True, today=Non
         except ValueError:
             fdate = None
         tasks.extend(parse_file_tasks(project, hooks_mod, path, f"archive/{path.name}", fdate, 2))
-    return tasks, len(tasks)
+    return tasks, len(tasks), "direct"
 
 
 def _build_open_todo_lookup(project, hooks_mod, today=None):
@@ -755,6 +755,36 @@ def _extract_matched_lines(task, qinfo, limit=4):
     return [{"line": num, "text": text} for _, _, num, text in chosen]
 
 
+def _default_governance_record(task_id: str) -> dict:
+    return {
+        "status": "active",
+        "type": None,
+        "superseded_by": None,
+        "supersedes": [],
+        "conflict_with": [],
+        "conflict_reasons": [],
+        "relations": [],
+        "history": [],
+        "suppression_reason": None,
+    }
+
+
+def _public_governance_record(gov_st: dict | None, task_id: str) -> dict:
+    if not gov_st:
+        return _default_governance_record(task_id)
+    return {
+        "status": gov_st["status"],
+        "type": gov_st["type"],
+        "superseded_by": gov_st["superseded_by"],
+        "supersedes": list(gov_st["supersedes"]),
+        "conflict_with": list(gov_st["conflict_with"]),
+        "conflict_reasons": list(gov_st["conflict_reasons"]),
+        "relations": list(gov_st["relations"]),
+        "history": list(gov_st["history"]),
+        "suppression_reason": gov_st.get("suppression_reason"),
+    }
+
+
 def recall_tasks(
     project,
     hooks_mod,
@@ -766,8 +796,11 @@ def recall_tasks(
     use_index: bool = True,
     weights: dict | None = None,
     today: date | None = None,
+    include_history: bool = False,
+    include_explain: bool = False,
+    readonly: bool = False,
 ):
-    """Recall and rank relevant tasks with dual-path loading, deduplication, and evidence gating."""
+    """Recall and rank relevant tasks with dual-path loading, governance filtering, and optional explain."""
     if not isinstance(query, str) or not query.strip():
         raise ValueError("检索问题不能为空。")
     if not isinstance(limit, int) or limit < 1:
@@ -783,16 +816,45 @@ def recall_tasks(
         t for t in (*qinfo["strict_entities"], *qinfo["file_filters"], *qinfo["inline_files"], *qinfo["cjk_spans"])
         if len(t) >= 3 and "\x00" not in t and "\n" not in t and "\r" not in t
     ]
-    raw_tasks, total_corpus_docs = _load_all_tasks(
-        project, hooks_mod, since=since, use_index=use_index, today=today, fts_terms=fts_terms,
+    raw_tasks, total_corpus_docs, candidate_source = _load_all_tasks(
+        project, hooks_mod, since=since, use_index=use_index, today=today, fts_terms=fts_terms, readonly=readonly,
     )
+
+    def _empty_payload():
+        base = {"schema_version": SCHEMA_VERSION, "results": [], "truncated": False}
+        if include_explain:
+            base.update({
+                "query_analysis": {
+                    "raw": qinfo["raw"],
+                    "intents": sorted(qinfo["intents"]),
+                    "file_filters": list(qinfo["file_filters"]),
+                    "inline_files": list(qinfo["inline_files"]),
+                    "strict_entities": list(qinfo["strict_entities"]),
+                    "cjk_spans": list(qinfo["cjk_spans"]),
+                },
+                "candidate_source": candidate_source,
+                "total_corpus_docs": total_corpus_docs,
+                "evaluated_docs": len(raw_tasks),
+                "include_history": include_history,
+                "filtered_out": [],
+            })
+        return base
+
     if not raw_tasks:
-        return {"schema_version": SCHEMA_VERSION, "results": [], "truncated": False}
+        return _empty_payload()
+
+    gov_mod = hooks_mod._load_memory_governance()
+    gov_state = (
+        gov_mod.evaluate_governance(project, hooks_mod, today=today, use_index=use_index, readonly=readonly)
+        if gov_mod is not None else None
+    )
+    gov_tasks = gov_state["tasks"] if gov_state else {}
 
     open_todos_lookup = _build_open_todo_lookup(project, hooks_mod, today=today)
 
     # Pre-parse clues and document term frequencies across loaded tasks for IDF computation
     docs = []
+    docs_by_id = {}
     df: Counter = Counter()
     for task in raw_tasks:
         clues = extract_code_clues(project, task["heading_line"], task["body_lines"], check_exists=False)
@@ -804,7 +866,9 @@ def recall_tasks(
         for term in tf:
             df[term] += 1
         task_todos = _task_open_todos(hooks_mod, task, open_todos_lookup)
-        docs.append((task, clues, tf, title_tf, full_text.casefold(), title_text.casefold(), task_todos))
+        doc_tuple = (task, clues, tf, title_tf, full_text.casefold(), title_text.casefold(), task_todos)
+        docs.append(doc_tuple)
+        docs_by_id[task["task_id"]] = doc_tuple
 
     total_docs = max(len(docs), total_corpus_docs)
     # Query terms & IDF weights
@@ -832,15 +896,42 @@ def recall_tasks(
     all_query_files = list(dict.fromkeys([*qinfo["file_filters"], *qinfo["inline_files"]]))
     ref_ord = today.toordinal()
 
+    filtered_out = []
+
+    def _record_filtered(task, reason: str, detail: str = ""):
+        if include_explain:
+            filtered_out.append({
+                "task_id": task["task_id"],
+                "title": task["display_title"] or (task["heading_line"] or "").lstrip("# ").strip() or "(无标题)",
+                "source": task["rel_path"],
+                "reason": reason,
+                "detail": detail,
+            })
+
     scored_candidates = []
+    explain_by_id: dict[str, dict] = {}
+    superseded_promotions: dict[str, list[tuple[str, float]]] = defaultdict(list)
+
     for task, clues, tf, title_tf, full_low, title_low, task_todos in docs:
+        tid = task["task_id"]
+        gov_st = gov_tasks.get(tid)
+        gov_status = gov_st["status"] if gov_st else "active"
         exp_files = clues["explicit"]["files"]
         inf_files = clues["inferred"]["files"]
         renames = clues["inferred"]["renames"]
 
+        # Invalidated (stopped from default recall) and pure governance wrapper records are excluded unless --include-history
+        if not include_history and gov_status == "invalidated":
+            _record_filtered(task, "governance_invalidated", gov_st.get("suppression_reason") or "已停止召回")
+            continue
+        if not include_history and gov_st and gov_st.get("is_governance_wrapper"):
+            _record_filtered(task, "governance_wrapper", "治理记录包装项（仅 --include-history 显示）")
+            continue
+
         # Hard filter when caller explicitly passes --file
         if qinfo["file_filters"]:
             if not all(_match_file_filter(ff, exp_files, inf_files, renames) for ff in qinfo["file_filters"]):
+                _record_filtered(task, "file_filter_mismatch", ", ".join(qinfo["file_filters"]))
                 continue
 
         # 1. Lexical coverage & BM25-like saturated match
@@ -858,9 +949,6 @@ def recall_tasks(
         coverage = matched_weight / total_q_weight
         lex_norm = (lex_sum / (total_q_weight * 2.2))
 
-        # Check high-precision strict entity gate: if query names specific ASCII/code tech entities
-        # (like Kubernetes, Helm, GraphQL, gRPC, Envoy, Rust) that appear NOWHERE in this task,
-        # penalize coverage strongly so near-miss unanswerable queries never false-positive!
         unseen_strict = [
             ent for ent in qinfo["strict_entities"]
             if ent not in full_low and not any(ent in p.casefold() for p in exp_files)
@@ -868,11 +956,10 @@ def recall_tasks(
         if qinfo["strict_entities"] and not qinfo["file_filters"]:
             entity_hit_ratio = (len(qinfo["strict_entities"]) - len(unseen_strict)) / len(qinfo["strict_entities"])
             if entity_hit_ratio == 0.0:
-                # None of the explicit English/code entities in the query exist in this task!
+                _record_filtered(task, "strict_entity_missing", ", ".join(unseen_strict[:4]))
                 continue
             coverage = coverage * (0.45 + 0.55 * entity_hit_ratio)
 
-        # Also check distinctive CJK topic spans coverage (handles pure-Chinese unanswerable queries)
         if qinfo["cjk_spans"]:
             span_hits = 0.0
             for span in qinfo["cjk_spans"]:
@@ -891,7 +978,7 @@ def recall_tasks(
             t_matched = sum(tw for term, tw in q_weights.items() if title_tf.get(term, 0) > 0)
             title_score = t_matched / total_q_weight
 
-        # 3. File clue signal (both explicit --file and inline relative paths in the query)
+        # 3. File clue signal
         file_score = 0.0
         if all_query_files:
             file_hits = sum(
@@ -901,7 +988,6 @@ def recall_tasks(
             matched_file_ratio = file_hits / len(all_query_files)
             if w["files"] > 0:
                 file_score = matched_file_ratio
-            # Explicit --file or inline path match is direct high-precision evidence
             if file_hits > 0:
                 coverage = max(coverage, 0.62)
 
@@ -923,9 +1009,10 @@ def recall_tasks(
 
         # Evidence sufficiency gate before adding recency / todo / generic intent bonuses
         if coverage < w["min_coverage"]:
+            _record_filtered(task, "low_coverage", f"coverage={coverage:.3f} < {w['min_coverage']}")
             continue
 
-        # 5. Open todo / continuation signal (strong on continuation intent; light tie-break otherwise)
+        # 5. Open todo / continuation signal
         todo_score = 0.0
         if w["todos"] > 0 and task_todos:
             todo_score = 1.0 if "continuation" in qinfo["intents"] else 0.05
@@ -941,7 +1028,6 @@ def recall_tasks(
             except ValueError:
                 date_ord = 0
         elif task["source_rank"] == 0:
-            # MEMORY.md is current living summary
             recency_score = 0.85
 
         # 7. Intent / direct reference / decision-conflict alignment
@@ -971,22 +1057,142 @@ def recall_tasks(
                 ref_score += 0.30
             ref_score = min(ref_score, 1.0)
 
+        lex_contrib = w["lexical"] * (0.55 * lex_norm + 0.45 * coverage)
+        title_contrib = w["title"] * title_score
+        file_contrib = w["files"] * file_score
+        sym_contrib = w["symbols"] * sym_score
+        todo_contrib = w["todos"] * todo_score
+        recency_contrib = w["recency"] * recency_score
+        ref_contrib = w["references"] * ref_score
         total_score = (
-            w["lexical"] * (0.55 * lex_norm + 0.45 * coverage)
-            + w["title"] * title_score
-            + w["files"] * file_score
-            + w["symbols"] * sym_score
-            + w["todos"] * todo_score
-            + w["recency"] * recency_score
-            + w["references"] * ref_score
+            lex_contrib + title_contrib + file_contrib + sym_contrib
+            + todo_contrib + recency_contrib + ref_contrib
         )
         if total_score < w["min_score"]:
+            _record_filtered(task, "low_score", f"score={total_score:.3f} < {w['min_score']}")
             continue
 
+        # Superseded tasks are filtered from default recall, while promoting their active replacement!
+        if not include_history and gov_status == "superseded":
+            rep_id = gov_mod.resolve_active_replacement(gov_state, tid) if gov_mod and gov_state else None
+            _record_filtered(
+                task,
+                "governance_superseded",
+                f"已被 {rep_id or gov_st.get('superseded_by')} 替代",
+            )
+            if rep_id:
+                superseded_promotions[rep_id].append((tid, total_score))
+            continue
+
+        matched_fields = []
+        if lex_contrib > 0:
+            matched_fields.append("body")
+        if title_contrib > 0:
+            matched_fields.append("title")
+        if file_contrib > 0:
+            matched_fields.append("files")
+        if sym_contrib > 0:
+            matched_fields.append("symbols")
+        if todo_contrib > 0:
+            matched_fields.append("todos")
+        if ref_contrib > 0:
+            matched_fields.append("references")
+
+        explain_by_id[tid] = {
+            "matched_fields": matched_fields,
+            "score_breakdown": {
+                "lexical": round(lex_contrib, 4),
+                "title": round(title_contrib, 4),
+                "files": round(file_contrib, 4),
+                "symbols": round(sym_contrib, 4),
+                "todos": round(todo_contrib, 4),
+                "recency": round(recency_contrib, 4),
+                "references": round(ref_contrib, 4),
+                "cross_ref_boost": 0.0,
+                "total": round(total_score, 4),
+            },
+            "promoted_from": [],
+        }
         scored_candidates.append((total_score, date_ord, task, clues, task_todos))
 
+    # Promote active replacements for matched superseded tasks so queries about old conventions find the active decision.
+    if not include_history and superseded_promotions:
+        existing_idx = {task["task_id"]: idx for idx, (_, _, task, _, _) in enumerate(scored_candidates)}
+        for rep_id, sources in superseded_promotions.items():
+            best_sup_score = max(sc for _, sc in sources)
+            src_ids = [sid for sid, _ in sources]
+            if rep_id in existing_idx:
+                idx = existing_idx[rep_id]
+                old_score, d_ord, t_obj, c_obj, td_obj = scored_candidates[idx]
+                boost = 0.08
+                new_score = max(old_score + boost, best_sup_score)
+                scored_candidates[idx] = (new_score, d_ord, t_obj, c_obj, td_obj)
+                if rep_id in explain_by_id:
+                    explain_by_id[rep_id]["promoted_from"].extend(src_ids)
+                    if "promoted_from_superseded" not in explain_by_id[rep_id]["matched_fields"]:
+                        explain_by_id[rep_id]["matched_fields"].append("promoted_from_superseded")
+                    explain_by_id[rep_id]["score_breakdown"]["cross_ref_boost"] = round(
+                        explain_by_id[rep_id]["score_breakdown"]["cross_ref_boost"] + (new_score - old_score), 4
+                    )
+                    explain_by_id[rep_id]["score_breakdown"]["total"] = round(new_score, 4)
+            else:
+                rep_doc = docs_by_id.get(rep_id)
+                if rep_doc is None:
+                    try:
+                        resolved_rep = resolve_task_by_id(project, hooks_mod, rep_id, today=today)
+                        if (
+                            since is not None
+                            and resolved_rep["file_date"] is not None
+                            and resolved_rep["file_date"] < since.isoformat()
+                        ):
+                            resolved_rep = None
+                        if resolved_rep is not None:
+                            rep_clues = extract_code_clues(
+                                project, resolved_rep["heading_line"], resolved_rep["body_lines"], check_exists=False
+                            )
+                            rep_todos = _task_open_todos(hooks_mod, resolved_rep, open_todos_lookup)
+                            rep_doc = (resolved_rep, rep_clues, None, None, "", "", rep_todos)
+                    except (ValueError, LookupError):
+                        rep_doc = None
+                if rep_doc is not None:
+                    rep_task, rep_clues, _, _, _, _, rep_todos = rep_doc
+                    if qinfo["file_filters"] and not all(
+                        _match_file_filter(
+                            ff, rep_clues["explicit"]["files"],
+                            rep_clues["inferred"]["files"], rep_clues["inferred"]["renames"]
+                        )
+                        for ff in qinfo["file_filters"]
+                    ):
+                        continue
+                    d_ord = 0
+                    if rep_task["file_date"]:
+                        try:
+                            d_ord = date.fromisoformat(rep_task["file_date"]).toordinal()
+                        except ValueError:
+                            d_ord = 0
+                    promoted_score = max(w["min_score"], best_sup_score * 0.95)
+                    scored_candidates.append((promoted_score, d_ord, rep_task, rep_clues, rep_todos))
+                    explain_by_id[rep_id] = {
+                        "matched_fields": ["promoted_from_superseded"],
+                        "score_breakdown": {
+                            "lexical": 0.0,
+                            "title": 0.0,
+                            "files": 0.0,
+                            "symbols": 0.0,
+                            "todos": 0.0,
+                            "recency": 0.0,
+                            "references": 0.0,
+                            "cross_ref_boost": round(promoted_score, 4),
+                            "total": round(promoted_score, 4),
+                        },
+                        "promoted_from": list(src_ids),
+                    }
+
     if not scored_candidates:
-        return {"schema_version": SCHEMA_VERSION, "results": [], "truncated": False}
+        empty = _empty_payload()
+        if include_explain:
+            empty["filtered_out"] = filtered_out
+        return empty
 
     # Deterministic sorting: higher score first, then newer date, then daily > summary > archive, then path/line/id
     def _sort_key(item):
@@ -996,9 +1202,7 @@ def recall_tasks(
 
     scored_candidates.sort(key=_sort_key)
 
-    # Direct cross-task reference expansion: when references weight is active and validated top hits exist,
-    # promote tasks that explicitly cite a top hit's task_id or commit SHA, or cite its date (YYYY-MM-DD)
-    # alongside either a shared file or revision/conflict phrasing + domain overlap (preventing random date noise).
+    # Direct cross-task reference expansion (respecting governance status when include_history=False!)
     if w["references"] > 0 and scored_candidates and not qinfo["file_filters"]:
         anchor_dates = set()
         anchor_ids = set()
@@ -1021,6 +1225,11 @@ def recall_tasks(
             tid = task["task_id"]
             if tid in anchor_ids:
                 continue
+            gov_st = gov_tasks.get(tid)
+            if not include_history and gov_st and (
+                gov_st["status"] in ("superseded", "invalidated") or gov_st.get("is_governance_wrapper")
+            ):
+                continue
             direct_id_or_commit = (
                 any(aid in full_low for aid in anchor_ids)
                 or any(c in clues["explicit"]["commits"] for c in anchor_commits)
@@ -1036,7 +1245,13 @@ def recall_tasks(
             if tid in existing_by_id:
                 idx = existing_by_id[tid]
                 old_score, d_ord, t_obj, c_obj, td_obj = scored_candidates[idx]
-                scored_candidates[idx] = (old_score + 0.18 * w["references"], d_ord, t_obj, c_obj, td_obj)
+                delta = 0.18 * w["references"]
+                scored_candidates[idx] = (old_score + delta, d_ord, t_obj, c_obj, td_obj)
+                if tid in explain_by_id:
+                    explain_by_id[tid]["score_breakdown"]["cross_ref_boost"] = round(
+                        explain_by_id[tid]["score_breakdown"]["cross_ref_boost"] + delta, 4
+                    )
+                    explain_by_id[tid]["score_breakdown"]["total"] = round(old_score + delta, 4)
             else:
                 d_ord = 0
                 if task["file_date"]:
@@ -1044,14 +1259,28 @@ def recall_tasks(
                         d_ord = date.fromisoformat(task["file_date"]).toordinal()
                     except ValueError:
                         d_ord = 0
-                # Capped below top hit so a direct reference supplements rather than displaces the primary hit
                 ref_linked_score = min(top_score_now * 0.78, max(w["min_score"] + 0.15, top_score_now * 0.65))
                 added_refs.append((ref_linked_score, d_ord, task, clues, task_todos))
+                explain_by_id[tid] = {
+                    "matched_fields": ["cross_task_reference"],
+                    "score_breakdown": {
+                        "lexical": 0.0,
+                        "title": 0.0,
+                        "files": 0.0,
+                        "symbols": 0.0,
+                        "todos": 0.0,
+                        "recency": 0.0,
+                        "references": 0.0,
+                        "cross_ref_boost": round(ref_linked_score, 4),
+                        "total": round(ref_linked_score, 4),
+                    },
+                    "promoted_from": [],
+                }
         if added_refs:
             scored_candidates.extend(added_refs)
         scored_candidates.sort(key=_sort_key)
 
-    # Prune very weak tail hits relative to top score (except keep decision_conflict pairs cleanly)
+    # Prune very weak tail hits relative to top score
     top_score = scored_candidates[0][0]
     min_rel = top_score * w["max_top_ratio"]
 
@@ -1059,23 +1288,29 @@ def recall_tasks(
     seen_ids: set[str] = set()
     for score, date_ord, task, clues, task_todos in scored_candidates:
         if task["task_id"] in seen_ids:
+            _record_filtered(task, "deduplicated", "重复任务标识")
             continue
         if len(deduped) > 0 and score < min_rel:
+            _record_filtered(task, "below_top_ratio", f"score={score:.3f} < {min_rel:.3f}")
             continue
         seen_ids.add(task["task_id"])
         deduped.append((score, task, clues, task_todos))
 
     truncated = len(deduped) > limit
+    if truncated and include_explain:
+        for _, task, _, _ in deduped[limit:]:
+            _record_filtered(task, "limit_truncated", f"超出 --limit {limit}")
     selected = deduped[:limit]
 
     results = []
     for score, task, clues, task_todos in selected:
+        tid = task["task_id"]
         matched_lines = _extract_matched_lines(task, qinfo, limit=3)
         summary_snippet = "；".join(
             hooks_mod.clip(item["text"].lstrip("-*+ ").strip(), 110) for item in matched_lines[:2]
         )
-        results.append({
-            "task_id": task["task_id"],
+        entry = {
+            "task_id": tid,
             "id_kind": task["id_kind"],
             "title": task["display_title"] or (task["heading_line"] or "").lstrip("# ").strip() or "(无标题)",
             "date": task["file_date"] or "MEMORY",
@@ -1088,13 +1323,39 @@ def recall_tasks(
             "code_clues": clues,
             "open_todos": task_todos,
             "verification": _extract_verification_lines(task["body_lines"]),
-        })
+            "governance": _public_governance_record(gov_tasks.get(tid), tid),
+        }
+        if include_explain:
+            ex = explain_by_id.get(tid, {})
+            entry["matched_fields"] = ex.get("matched_fields", [])
+            entry["score_breakdown"] = ex.get("score_breakdown", {})
+            entry["promoted_from"] = ex.get("promoted_from", [])
+        results.append(entry)
 
-    return {
+    payload = {
         "schema_version": SCHEMA_VERSION,
         "results": results,
         "truncated": truncated,
     }
+    if include_explain:
+        final_ids = {r["task_id"] for r in results}
+        clean_filtered = [item for item in filtered_out if item["task_id"] not in final_ids]
+        payload.update({
+            "query_analysis": {
+                "raw": qinfo["raw"],
+                "intents": sorted(qinfo["intents"]),
+                "file_filters": list(qinfo["file_filters"]),
+                "inline_files": list(qinfo["inline_files"]),
+                "strict_entities": list(qinfo["strict_entities"]),
+                "cjk_spans": list(qinfo["cjk_spans"]),
+            },
+            "candidate_source": candidate_source,
+            "total_corpus_docs": total_corpus_docs,
+            "evaluated_docs": len(raw_tasks),
+            "include_history": include_history,
+            "filtered_out": clean_filtered,
+        })
+    return payload
 
 
 def format_recall_text(hooks_mod, payload: dict, query: str) -> str:
@@ -1110,13 +1371,26 @@ def format_recall_text(hooks_mod, payload: dict, query: str) -> str:
 
     blocks = []
     used = 0
+    status_badges = {
+        "superseded": "[已替代] ",
+        "invalidated": "[已失效] ",
+        "needs_review": "[待核实] ",
+    }
     for idx, item in enumerate(results, 1):
-        title = hooks_mod.clip(item["title"], 56)
+        gov = item.get("governance") or {}
+        badge = status_badges.get(gov.get("status", "active"), "")
+        title = hooks_mod.clip(item["title"], 52 if badge else 56)
         meta_line = (
-            f"{idx}. [{item['date']}] {title} | "
+            f"{idx}. [{item['date']}] {badge}{title} | "
             f"{item['source']}:L{item['start_line']}-L{item['end_line']} | ID: {item['task_id']}"
         )
         detail_lines = []
+        if gov.get("supersedes"):
+            detail_lines.append("   替代来源：" + ", ".join(gov["supersedes"][:3]))
+        if gov.get("superseded_by"):
+            detail_lines.append(f"   已被替代：{gov['superseded_by']}")
+        if gov.get("conflict_with"):
+            detail_lines.append("   待核实冲突：" + ", ".join(gov["conflict_with"][:3]))
         exp_files = item["code_clues"]["explicit"]["files"][:3]
         if exp_files:
             detail_lines.append("   文件：" + ", ".join(hooks_mod.clip(f, 48) for f in exp_files))
@@ -1264,6 +1538,12 @@ def expand_task(project, hooks_mod, task_id: str, *, today: date | None = None):
     else:
         shown_content = full_content
 
+    gov_mod = hooks_mod._load_memory_governance()
+    gov_rec = _default_governance_record(task["task_id"])
+    if gov_mod is not None:
+        gov_state = gov_mod.evaluate_governance(project, hooks_mod, today=today, use_index=False, readonly=True)
+        gov_rec = _public_governance_record(gov_state["tasks"].get(task["task_id"]), task["task_id"])
+
     return {
         "schema_version": SCHEMA_VERSION,
         "task_id": task["task_id"],
@@ -1277,6 +1557,7 @@ def expand_task(project, hooks_mod, task_id: str, *, today: date | None = None):
         "code_clues": clues,
         "open_todos": task_todos,
         "verification": verification,
+        "governance": gov_rec,
         "truncated": truncated,
         "content": shown_content,
     }
@@ -1291,6 +1572,26 @@ def format_expand_text(hooks_mod, payload: dict) -> str:
         f"标识：{payload['task_id']}（{'持久标识' if payload['id_kind'] == 'explicit' else '派生标识'}）",
         f"来源：{payload['l3_path']}:L{payload['start_line']}-L{payload['end_line']}（日期：{payload['date']}）",
     ]
+    gov = payload.get("governance") or {}
+    if gov:
+        st_labels = {"active": "有效", "superseded": "已替代", "invalidated": "已失效（已停止默认召回，原文仍保留）", "needs_review": "待核实"}
+        type_labels = {"decision": "决策", "fix": "修复", "convention": "约定", "todo": "待办"}
+        st_str = st_labels.get(gov.get("status", "active"), gov.get("status", "active"))
+        if gov.get("type"):
+            st_str += f" / 类型：{type_labels.get(gov['type'], gov['type'])}"
+        lines.append(f"治理状态：{st_str}")
+        if gov.get("superseded_by"):
+            lines.append(f"已被替代：{gov['superseded_by']}")
+        if gov.get("supersedes"):
+            lines.append(f"替代旧记录：{', '.join(gov['supersedes'][:4])}")
+        if gov.get("conflict_with"):
+            lines.append(f"待核实冲突：{', '.join(gov['conflict_with'][:4])}")
+        if gov.get("history"):
+            hist_bits = [
+                f"{h['date']} {h['op']}（{hooks_mod.clip(h['reason'], 48)}）"
+                for h in gov["history"][-3:]
+            ]
+            lines.append("治理时间线：" + "；".join(hist_bits))
     exp = payload["code_clues"]["explicit"]
     inf = payload["code_clues"]["inferred"]
     if exp["files"]:

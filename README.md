@@ -24,15 +24,20 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 桌面端通过 **Customizations → Hooks** 查看。也可以通过 `agy plugin install ./plugins/project-memory` 安装同一个原生插件包，但包根 `plugins/project-memory/hooks.json` 直接调用 `python ./hooks/project_memory.py`，要求全局 `PATH` 中存在可用的 `python` 命令；使用 Conda、虚拟环境或未将 `python` 加入 `PATH` 时，优先使用 `python install.py antigravity`（安装器会把当前 Python 解释器和脚本的绝对路径写入 `~/.gemini/config/hooks.json`）。每个 Antigravity 配置只选一种安装方式。
 
-### 从 0.8.2 或 0.9.0 升级到 0.9.1
+### 从 0.9.0 或 0.9.1 升级到 0.9.2
 
-0.9.1 新增面向任务接续与原因追溯的分层召回与展开能力（`recall` / `expand`，同目录伴随模块 `hooks/memory_recall.py`）：`append` 为新任务分配跨重建与归档稳定的持久标识（`<!-- project-memory-task:t_... -->`），旧日志通过内容、日期与同文序号派生确定性标识且不改写历史原文；支持提取原文相对路径、代码符号、测试名、提交引用与路径重命名线索（区分原文引用与推断，过滤工作区外路径），并在索引与 `--no-index` 直读双路径下输出结构化文本或 JSON（`schema_version: 1`）。索引 schema 升级至 v2，旧版 `index.sqlite3` 会在下次 `search`/`recall`/`reindex` 时自动重建。无需新增第三方依赖或迁移现有 Markdown 记忆。
+0.9.2 新增记忆治理、只读诊断与召回解释能力（同目录伴随模块 `hooks/memory_governance.py`）：
+
+- **结构化状态事件与冲突检测**：支持任务类型（决策、修复、约定、待办）、任务关系（引用、替代、关联）与生命周期状态（有效、已替代、已失效、待核实）。状态变更以围栏外 Markdown 事件持久化，清空并重建 `index.sqlite3` 后重放得到完全一致的状态；相互矛盾但未显式替代的约定会标为 `待核实`，不按时间自动覆盖。
+- **治理接入 `recall` / `expand`**：默认 `recall` 隐藏已失效记录、由已替代记录自动提升当前有效替代结论并展示替代来源；`recall --include-history` 展示完整状态与历史时间线；`search` 保留完整的历史原文检索语义。
+- **预览优先的更正、停止召回与专用永久清除**：`govern supersede` / `govern suppress` / `govern restore` 默认只读预览、拒绝模糊或前缀匹配，传入 `--apply` 后追加治理事件并刷新派生缓存；面向明确永久遗忘需求的 `govern purge` 需先核对完整 7 类影响清单与 Git 边界警告，再以精确 `--confirm <TOKEN>` 执行物理清除与洁净重建（常规 `append`、`archive` 与日常流程仍严禁直接编辑日期日志）。
+- **只读诊断与解释**：新增 `doctor`、`stats`、`explain` 与 `govern suggest`，严格只读、不建库、不落盘查询且不泄露原始事件、提示词或无关文件内容。索引 schema 升级至 v3，旧版 `index.sqlite3` 会在下次 `search`/`recall`/`reindex` 时自动重建。无需新增第三方依赖或迁移现有 Markdown 记忆。
 
 在插件仓库运行 `git pull --ff-only`，再执行对应客户端的安装命令。只用 Codex 时运行 `python install.py codex` 即可。现有 Markdown 记忆无需迁移。两个客户端共用记忆目录，插件程序各自更新。
 
 升级前先处理旧会话尚未写入的草稿。更新后新开本地聊天，旧聊天里保存的命令可能仍指向旧版缓存。请勿把旧稿交给新一轮的 `draft` 命令。
 
-在新聊天中，把开局读取命令中的 `read` 换成 `status`，保留脚本路径和 `--workspace` 参数。首行应显示 `Project Memory 0.9.1`，同时展示本地检索索引状态。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
+在新聊天中，把开局读取命令中的 `read` 换成 `status` 或 `doctor`，保留脚本路径和 `--workspace` 参数。首行应显示 `Project Memory 0.9.2`，同时展示本地检索索引与治理诊断状态。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
 
 ## 工作区行为
 
@@ -52,7 +57,36 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 结果显示任务标题和命中行，省略纯时间标签。仅标题命中时附首条摘要行。长标题和长正文行优先节选命中词附近的内容。每项最多显示 6 行正文，整个结果最多显示 40 项、4500 字符，超限时附截断提示。
 
-从 0.9.1 起，接续任务、排查历史原因或定位相关代码文件时，可使用分层召回命令 `recall`（L1 摘要，返回标题、日期、来源行号、代码线索、未完成待办与 `TASK_ID`）和 `expand TASK_ID`（L2 展开，从权威 Markdown 原文核对并输出任务上下文、代码线索与 L3 原文位置，超长时按行边界截断并标记）。`recall` 支持 `--file`、`--limit`、`--since`、`--json`、`--no-index`，无充分证据时返回空列表；`expand` 在标识缺失或歧义时非零退出并提示重新检索，不会静默展开到其他任务。
+从 0.9.1 起，接续任务、排查历史原因或定位相关代码文件时，可使用分层召回命令 `recall`（L1 摘要，返回标题、日期、来源行号、代码线索、未完成待办与 `TASK_ID`）和 `expand TASK_ID`（L2 展开，从权威 Markdown 原文核对并输出任务上下文、代码线索、治理状态与 L3 原文位置，超长时按行边界截断并标记）。`recall` 支持 `--file`、`--limit`、`--since`、`--include-history`、`--json`、`--no-index`，无充分证据时返回空列表；`expand` 在标识缺失或歧义时非零退出并提示重新检索，不会静默展开到其他任务。
+
+### 记忆治理与诊断（0.9.2）
+
+所有治理状态均以围栏代码块外的 Markdown 事件为唯一持久依据，SQLite 索引仅保存派生视图，删除并重建索引后重放结果保持一致。待办销项继续沿用既有的 `待办：` / `已完成：` / `已取消：` 与 30 天窗口规则，不引入第二套待办系统。
+
+#### 任务类型与状态事件格式
+
+任务可选标注 `- 类型：决策|修复|约定|待办`。明确的状态与关系变更可通过 `draft → append` 或 `govern ... --apply` 追加到当日日志，未知格式或围栏代码块内的示例均按普通正文忽略；格式错误的治理行仅产生诊断，不会静默改变其他任务。
+
+```markdown
+# 升级 Python 运行时约定到 3.13
+
+- 类型：约定
+- 后端统一使用 Python 3.13。
+- 治理：替代 t_101010101010｜依据：Python 3.13 性能与类型特性更完善
+```
+
+| 语法（围栏外） | 操作与状态转移 | 说明 |
+| --- | --- | --- |
+| `- 治理：替代 <旧ID> [替代为 <新ID>]｜依据：<说明>` | `<旧ID>` → `已替代`（`superseded`），建立 `supersedes` 关系 | 省略 `<新ID>` 时默认以当前任务为替代来源；拒绝自引用与循环替代。 |
+| `- 治理：停用 <ID>｜依据：<说明>`（别名 `失效` / `停止召回`） | `<ID>` → `已失效`（`invalidated`） | 从默认 `recall` 中隐藏；**不删除原文**，`read`、`search`、`expand`、`recall --include-history` 及原文件仍可见。 |
+| `- 治理：恢复 <ID>｜依据：<说明>` | `<ID>` → `有效`（`active`） | 恢复默认 `recall` 召回并清除激活中的冲突/停用状态，历史时间线保留。 |
+| `- 治理：待核实 <ID> [关联 <冲突ID>]｜依据：<说明>` | `<ID>` → `待核实`（`needs_review`） | 显式标记冲突或待复核；两条未显式替代的同类约定冲突也会自动标为 `待核实`，不靠日期自动判定。 |
+| `- 治理：引用 <ID>｜依据：<说明>` / `- 治理：关联 <ID>｜依据：<说明>` | 建立 `references` / `relates` 关系 | 不改变目标任务的有效状态。 |
+
+#### 停止召回与永久清除的边界
+
+- **停止召回（`govern suppress`）**：仅追加治理事件、将目标任务排除出默认 `recall`，**原文完整保留在 `.workbuddy/memory/` 中**，且仍可通过 `read`、`search`、`expand <TASK_ID>`、`recall --include-history` 或直接打开 Markdown 文件读取；可随时通过 `govern restore --apply` 恢复。
+- **永久清除（`govern purge`）**：仅面向用户明确要求物理遗忘特定记录的专用受控 CLI 流程（常规 `append`、`archive` 与日常记录仍严禁直接编辑日期日志）。默认输出涵盖长期笔记、日期日志、归档、草稿、SQLite 索引、临时文件与 WAL/SHM/Journal 的 7 类影响清单、Git 跟踪告警与确认口令；仅在用户核对后显式传入匹配的 `--confirm <TOKEN>` 时，在 `.append.lock` 与 `purge-journal.json` 中断保护下原子移除目标段落（完整保留无关任务与 `<!-- project-memory-turn:... -->` 回执）、清理草稿/缓存并洁净重建索引。永久清除无法改写已提交的 Git 历史、远程仓库或外部备份。
 
 ### 记录成果与补写
 
@@ -125,8 +159,17 @@ python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" 
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" search 导出 空表 --since 2026-12-01
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" search 导出 空表 --no-index
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" recall "上次导出超时的原因" --limit 5
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" recall "Python 版本约定" --include-history
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" recall "接着做分页测试" --file src/export.py --limit 3 --json
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" expand TASK_ID
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" explain "导出超时"
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" doctor
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" stats
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" govern suggest
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" govern supersede OLD_TASK_ID --by NEW_TASK_ID --reason "升级约定" [--apply]
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" govern suppress TASK_ID --reason "停止默认召回" [--apply]
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" govern restore TASK_ID --reason "重新启用" [--apply]
+python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" govern purge TASK_ID --reason "永久遗忘" [--include-summary] [--confirm TOKEN]
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" reindex
 python "/path/to/project-memory/plugins/project-memory/hooks/project_memory.py" archive
 ```

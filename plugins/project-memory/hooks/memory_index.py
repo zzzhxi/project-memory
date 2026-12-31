@@ -10,8 +10,8 @@ from pathlib import Path
 from uuid import uuid4
 
 
-SCHEMA_VERSION = 2
-PARSER_VERSION = 2
+SCHEMA_VERSION = 3
+PARSER_VERSION = 3
 INDEX_FILENAME = "index.sqlite3"
 BUSY_TIMEOUT_MS = 200
 RACY_CLEAN_WINDOW_NS = 2_000_000_000
@@ -130,7 +130,11 @@ def _create_schema(conn):
             content_sha256 TEXT NOT NULL,
             task_id TEXT NOT NULL,
             id_kind TEXT NOT NULL,
-            explicit_ids_json TEXT NOT NULL
+            explicit_ids_json TEXT NOT NULL,
+            task_type TEXT,
+            type_explicit INTEGER NOT NULL,
+            gov_events_json TEXT NOT NULL,
+            claims_json TEXT NOT NULL
         );
         CREATE INDEX idx_files_order ON files(source_rank ASC, sort_key DESC);
         CREATE INDEX idx_sections_file ON sections(file_id, section_order);
@@ -301,6 +305,7 @@ def _parse_file_for_index(project, hooks_mod, file_info):
     else:
         scope_tag = "a" + hashlib.sha256(rel_path.rsplit("/", 1)[-1].encode("utf-8")).hexdigest()[:7]
 
+    gov_mod = hooks_mod._load_memory_governance()
     occ_counts = {}
     parsed_sections = []
     for order, (display_title, heading_num, heading_line, body_lines, explicit_ids) in enumerate(sections):
@@ -328,6 +333,13 @@ def _parse_file_for_index(project, hooks_mod, file_info):
             id_kind = "derived"
         explicit_ids_json = json.dumps(unique_explicit, ensure_ascii=False, separators=(",", ":"))
 
+        if gov_mod is not None:
+            sig = gov_mod.extract_task_governance_signals(heading_line, body_lines)
+        else:
+            sig = {"type": None, "type_explicit": False, "events": [], "claims": {}}
+        gov_events_json = json.dumps(sig["events"], ensure_ascii=False, separators=(",", ":"))
+        claims_json = json.dumps(sig["claims"], ensure_ascii=False, separators=(",", ":"))
+
         parsed_sections.append((
             order,
             start_line,
@@ -341,6 +353,10 @@ def _parse_file_for_index(project, hooks_mod, file_info):
             task_id,
             id_kind,
             explicit_ids_json,
+            sig["type"],
+            1 if sig["type_explicit"] else 0,
+            gov_events_json,
+            claims_json,
         ))
 
     return {
@@ -381,8 +397,9 @@ def _insert_file_data(conn, file_info, parsed, generation, *, reverse_insert=Fal
             INSERT INTO sections (
                 file_id, section_order, start_line, end_line, display_title,
                 heading_num, heading_line, body_json, folded_text, content_sha256,
-                task_id, id_kind, explicit_ids_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                task_id, id_kind, explicit_ids_json,
+                task_type, type_explicit, gov_events_json, claims_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (file_id, *sec),
         )
@@ -873,7 +890,40 @@ def search_indexed(project, hooks_mod, terms, since=None):
     return header + "\n\n".join(parts)
 
 
-def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=None):
+def check_stale_files_readonly(conn, live, meta):
+    """Compare live files against an open readonly index, including racy-clean/rollback SHA-256 verification."""
+    db_files = {
+        rel: (sz, mt, sha)
+        for rel, sz, mt, sha in conn.execute("SELECT rel_path, size, mtime_ns, content_sha256 FROM files").fetchall()
+    }
+    indexed_at_ns = meta["indexed_at_ns"]
+    now_ns = time.time_ns()
+    added = [rel for rel in live if rel not in db_files]
+    deleted = [rel for rel in db_files if rel not in live]
+    modified = []
+    for rel, info in live.items():
+        if rel not in db_files:
+            continue
+        db_size, db_mtime, db_sha = db_files[rel]
+        if info["size"] != db_size or info["mtime_ns"] != db_mtime:
+            modified.append(rel)
+            continue
+        if (
+            abs(indexed_at_ns - info["mtime_ns"]) <= RACY_CLEAN_WINDOW_NS
+            or info["mtime_ns"] > indexed_at_ns
+            or now_ns < indexed_at_ns
+        ):
+            try:
+                digest = hashlib.sha256(info["path"].read_bytes()).hexdigest()
+            except OSError:
+                modified.append(rel)
+                continue
+            if digest != db_sha:
+                modified.append(rel)
+    return {"added": added, "modified": modified, "deleted": deleted}
+
+
+def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=None, readonly=False):
     """Sync/load task records from index.sqlite3 for recall, using FTS5 narrowing on large corpora."""
     cap = probe_capabilities()
     if not cap["available"]:
@@ -886,7 +936,17 @@ def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=N
     live = _collect_live_files(project, today=today)
     conn = None
     try:
-        if not db_path.is_file():
+        if readonly:
+            if not db_path.is_file():
+                return None
+            conn = _open_db(db_path, readonly=True)
+            meta = _load_valid_meta(conn)
+            if meta is None:
+                return None
+            stale = check_stale_files_readonly(conn, live, meta)
+            if stale["added"] or stale["modified"] or stale["deleted"]:
+                return None
+        elif not db_path.is_file():
             rebuild_index(project, hooks_mod, today=today)
             conn = _open_db(db_path, readonly=True)
         else:
@@ -982,6 +1042,97 @@ def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=N
             "body_lines": body_lines,
         })
     return {"tasks": tasks, "total_docs": total_docs}
+
+
+def load_governance_tasks(project, hooks_mod, *, today=None, readonly=False):
+    """Load lightweight governance metadata for all live tasks from index.sqlite3 when available."""
+    cap = probe_capabilities()
+    if not cap["available"]:
+        return None
+    db_path = index_path(project)
+    if not hooks_mod.same_resolved_path(project.runtime) or not hooks_mod.same_resolved_path(db_path):
+        return None
+
+    today = today or date.today()
+    live = _collect_live_files(project, today=today)
+    conn = None
+    try:
+        if readonly:
+            if not db_path.is_file():
+                return None
+            conn = _open_db(db_path, readonly=True)
+            meta = _load_valid_meta(conn)
+            if meta is None:
+                return None
+            stale = check_stale_files_readonly(conn, live, meta)
+            if stale["added"] or stale["modified"] or stale["deleted"]:
+                return None
+        elif not db_path.is_file():
+            rebuild_index(project, hooks_mod, today=today)
+            conn = _open_db(db_path, readonly=True)
+        else:
+            conn = _open_db(db_path)
+            meta = _load_valid_meta(conn)
+            if meta is None:
+                conn.close()
+                conn = None
+                rebuild_index(project, hooks_mod, today=today)
+                conn = _open_db(db_path, readonly=True)
+            else:
+                _sync_open_connection(conn, project, hooks_mod, live, meta)
+
+        rows = conn.execute(
+            """
+            SELECT
+                s.task_id, s.id_kind, s.explicit_ids_json,
+                f.rel_path, f.file_date, f.source_rank,
+                s.section_order, s.start_line, s.end_line,
+                s.display_title, s.heading_line, s.body_json,
+                s.task_type, s.type_explicit, s.gov_events_json, s.claims_json
+            FROM sections s
+            JOIN files f ON f.id = s.file_id
+            ORDER BY f.source_rank ASC, f.sort_key DESC, s.section_order ASC
+            """
+        ).fetchall()
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    out = []
+    for (
+        task_id, id_kind, explicit_ids_json,
+        rel_path, file_date, source_rank,
+        section_order, start_line, end_line,
+        display_title, heading_line, body_json,
+        task_type, type_explicit, gov_events_json, claims_json,
+    ) in rows:
+        if heading_line is None:
+            body_lines = json.loads(body_json)
+            if not any(line.strip() for _, line in body_lines):
+                continue
+        out.append({
+            "task_id": task_id,
+            "id_kind": id_kind,
+            "explicit_ids": json.loads(explicit_ids_json),
+            "rel_path": rel_path,
+            "file_date": file_date,
+            "source_rank": source_rank,
+            "section_order": section_order,
+            "start_line": start_line,
+            "end_line": end_line,
+            "display_title": display_title,
+            "heading_line": heading_line,
+            "type": task_type,
+            "type_explicit": bool(type_explicit),
+            "events": json.loads(gov_events_json),
+            "claims": json.loads(claims_json),
+        })
+    return out
 
 
 def index_status(project, hooks_mod):
