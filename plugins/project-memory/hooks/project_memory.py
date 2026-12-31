@@ -57,9 +57,29 @@ BODY_REFERENCE = re.compile(
 BARE_TIME = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
 CODE_FENCE = re.compile(r"^ {0,3}(~{3,}|\x60{3,})(.*)$")
 RECEIPT_PATTERN = re.compile(r"[a-f0-9]{32}")
-RECEIPT_COMMENT = re.compile(r"(?m)^<!-- (?:project-memory|codex)-turn:[a-f0-9]{32} -->\s*$")
+RECEIPT_COMMENT = re.compile(r"<!-- (?:project-memory|codex)-turn:([a-f0-9]{32}) -->[ \t]*")
 LEGACY_SCRIPT = ".workbuddy/project-memory.py"
 GIT_TIMEOUT = object()
+WINDOWS_MAX_PATH = 260
+DIAGNOSTIC = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2} "
+    r"(?:SessionStart|UserPromptSubmit|PreInvocation|Stop|Baseline|StopScan) "
+    r"[A-Za-z][A-Za-z0-9_]{0,63}(?: errno=-?\d{1,10})?"
+)
+
+
+def filesystem_root(root):
+    # Windows can reject a normal workspace path once the session hash and
+    # backup suffix are appended. Keep all internal paths in the same namespace.
+    if os.name != "nt" or not root.is_absolute():
+        return root
+    longest = root / ".workbuddy" / ".hook-state" / ("0" * 64 + ".backup")
+    name = str(root)
+    if name.startswith("\\\\?\\") or len(str(longest).encode("utf-16-le")) // 2 < WINDOWS_MAX_PATH:
+        return root
+    if name.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + name[2:])
+    return Path("\\\\?\\" + name)
 
 
 def same_resolved_path(path):
@@ -244,8 +264,8 @@ def log_lines(source, limit=DAILY_CONTEXT_LIMIT):
     # Delay blank lines so trailing whitespace never displaces the latest task.
     blanks = 0
     after_receipt = False
-    for line in source:
-        if RECEIPT_COMMENT.fullmatch(line):
+    for line, kind in code_aware_lines(source):
+        if kind is None and RECEIPT_COMMENT.fullmatch(line):
             after_receipt = True
             blanks += 1
             continue
@@ -257,7 +277,15 @@ def log_lines(source, limit=DAILY_CONTEXT_LIMIT):
             yield "\n"
         blanks = 0
         after_receipt = False
-        yield line
+        yield line + "\n"
+
+
+def summary_text(path):
+    with path.open(encoding="utf-8-sig", errors="replace") as source:
+        return "\n".join(
+            line for line, kind in code_aware_lines(source)
+            if kind is not None or not RECEIPT_COMMENT.fullmatch(line)
+        ).strip()
 
 
 def code_aware_lines(source, *, require_closed=False):
@@ -446,8 +474,9 @@ def daily_preview(source, limit=DAILY_CONTEXT_LIMIT):
 
 class ProjectMemory:
     def __init__(self, root):
-        self.root = root
-        self.base = root / ".workbuddy"
+        self.workspace = root
+        self.root = filesystem_root(root)
+        self.base = self.root / ".workbuddy"
         self.memory = self.base / "memory"
         self.runtime = self.base / ".hook-state"
         self._last_scan_mode = None
@@ -457,7 +486,7 @@ class ProjectMemory:
         return (
             self.root.is_dir()
             and self.root != Path(self.root.anchor)
-            and (home is None or self.root != home)
+            and (home is None or self.root != filesystem_root(home))
             and same_resolved_path(self.memory)
             and not (self.base / "memory.disabled").exists()
         )
@@ -508,13 +537,13 @@ class ProjectMemory:
         policy = SCRIPT.with_name("memory-policy.md").read_text(encoding="utf-8")
         key = sha256(session.encode()).hexdigest() if session else None
         binding = ("--session", key) if key else ()
-        prepare = memory_command("draft", *binding, workspace=self.root)
+        prepare = memory_command("draft", *binding, workspace=self.workspace)
         hint = "" if key else "\n缺少会话标识，直接用 draft 记录，不等 Stop。若收到提醒，已记录的内容无需重复。"
         return (
             f"项目记忆目录：{self.memory}。\n\n"
             f"{policy.strip()}\n\n"
             f"{self.overview()}\n\n"
-            f"按需读取命令：{memory_command('read', workspace=self.root)}\n"
+            f"按需读取命令：{memory_command('read', workspace=self.workspace)}\n"
             f"草稿准备命令：{prepare}{hint}"
         )
 
@@ -630,9 +659,7 @@ class ProjectMemory:
         summary_len = 0
         if summary:
             try:
-                summary_len = len(
-                    RECEIPT_COMMENT.sub("", summary.read_text(encoding="utf-8-sig", errors="replace")).strip()
-                )
+                summary_len = len(summary_text(summary))
             except OSError:
                 summary_len = 0
         facts = ["长期笔记" + ("已建立" if summary else "未建立")]
@@ -692,10 +719,9 @@ class ProjectMemory:
         parts = []
         if summary := self.summary_file():
             try:
-                content = summary.read_text(encoding="utf-8-sig", errors="replace")
+                text = summary_text(summary)
             except OSError:
-                content = ""
-            text = RECEIPT_COMMENT.sub("", content).strip()
+                text = ""
             if len(text) > SUMMARY_LIMIT:
                 text = truncate_on_line_boundary(text, SUMMARY_LIMIT) + "\n" + SUMMARY_TRUNCATION
             if text:
@@ -754,8 +780,12 @@ class ProjectMemory:
 
     def memory_files(self, since=None):
         files = [summary] if (summary := self.summary_file()) else []
-        files.extend(
-            path for log_date, path in sorted(self.dated_logs(date.today()), reverse=True)
+        files.extend(self.journal_files(date.today(), since))
+        return files
+
+    def journal_files(self, today, since=None):
+        yield from (
+            path for log_date, path in sorted(self.dated_logs(today), reverse=True)
             if since is None or log_date >= since
         )
         archive = self.memory / "archive"
@@ -769,14 +799,13 @@ class ProjectMemory:
                             continue
                     except ValueError:
                         pass
-                files.append(path)
-        return files
+                yield path
 
     def _parse_search_sections(self, path):
         sections = []
         current = None
         for number, (line, kind) in enumerate(self.scan_lines(path), 1):
-            if RECEIPT_COMMENT.fullmatch(line):
+            if kind is None and RECEIPT_COMMENT.fullmatch(line):
                 continue
             heading = TASK_HEADING.match(line) if kind is None else None
             if heading:
@@ -921,22 +950,36 @@ class ProjectMemory:
 
     def git_status(self):
         relative = self.memory.relative_to(self.root).as_posix()
+        # A trailing slash can match "memory/*" even when a negation would
+        # expose the next journal. Probe each output kind before it exists.
+        daily = f"{date.today()}.md"
+        probes = [
+            f"{relative}/{name}".encode("ascii")
+            for name in ("", "MEMORY.md", daily, f"archive/{daily}", ".append.lock")
+        ]
         try:
             import subprocess
             check = subprocess.run(
-                ["git", "check-ignore", "-q", "--", f"{relative}/MEMORY.md"], cwd=self.root,
+                ["git", "check-ignore", "--no-index", "-z", "--stdin"], cwd=self.root,
+                input=b"\0".join(probes) + b"\0",
                 capture_output=True, timeout=4, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
             )
         except (OSError, subprocess.SubprocessError):
             return "Git：未检查（Git 不可用）"
         if check.returncode not in (0, 1):
             return "Git：未检查（不是 Git 仓库）"
-        if check.returncode == 0:
+        exposed = git_output(self.root, "ls-files", "-z", "--others", "--exclude-standard", "--", relative)
+        if not isinstance(exposed, bytes):
+            text = "Git：无法核实未跟踪的记忆文件，请检查忽略规则"
+        elif set(probes).issubset(check.stdout.split(b"\0")) and not exposed:
             text = "Git：记忆目录已被忽略"
         else:
-            text = f"Git：记忆目录未被忽略，`git add .` 会加入记忆文件；仅在本机保留时请在根 .gitignore 手动加入 `{relative}/`"
+            risk = "存在可加入 Git 的记忆文件" if exposed else "请核对新日志的忽略规则"
+            text = f"Git：记忆目录未被忽略，{risk}；仅在本机保留时请在根 .gitignore 手动加入 `{relative}/`"
         tracked = git_output(self.root, "ls-files", "-z", "--", relative)
-        if isinstance(tracked, bytes) and (count := len(set(tracked.split(b"\0")) - {b""})):
+        if not isinstance(tracked, bytes):
+            text += "；无法核实已跟踪文件"
+        elif (count := len(set(tracked.split(b"\0")) - {b""})):
             text += f"；已有 {count} 个记忆文件被 Git 跟踪（需由用户自行处理）"
         git_dirs = git_output(self.root, "rev-parse", "--git-dir", "--git-common-dir")
         if isinstance(git_dirs, bytes):
@@ -953,7 +996,7 @@ class ProjectMemory:
             f"Project Memory {plugin_version()}",
             f"脚本：{SCRIPT}",
             f"解释器：{sys.executable}",
-            f"工作区：{self.root}",
+            f"工作区：{self.workspace}",
             f"记忆目录：{self.memory}",
         ]
         if (self.base / "memory.disabled").exists():
@@ -963,9 +1006,18 @@ class ProjectMemory:
             lines.append("状态：不可用（工作区是磁盘根目录或用户主目录，或记忆目录是链接）")
             return "\n".join(lines)
         lines.append("状态：已启用")
+        diagnostic = self.runtime / "last-error.txt"
+        if same_resolved_path(diagnostic) and diagnostic.is_file():
+            try:
+                with diagnostic.open("rb") as source:
+                    detail = source.read(256).decode("ascii", errors="replace").strip()
+                if DIAGNOSTIC.fullmatch(detail):
+                    lines.append(f"最近一次 Hook 异常（历史）：{detail}")
+            except OSError:
+                lines.append("最近一次 Hook 异常：诊断文件不可读")
         if summary := self.summary_file():
             try:
-                size = len(RECEIPT_COMMENT.sub("", summary.read_text(encoding="utf-8-sig", errors="replace")).strip())
+                size = len(summary_text(summary))
             except OSError:
                 size = 0
             note = "，超过 3000 字符上限，读取时会截断" if size > SUMMARY_LIMIT else ""
@@ -984,7 +1036,7 @@ class ProjectMemory:
         lines.append(f"归档：{len(archived)} 篇")
         receipt_log = next(
             (path.name for _, path in reversed(logs[-5:])
-             if any(RECEIPT_COMMENT.fullmatch(line) for line, _ in self.scan_lines(path))),
+             if any(kind is None and RECEIPT_COMMENT.fullmatch(line) for line, kind in self.scan_lines(path))),
             None,
         )
         lines.append(
@@ -1079,25 +1131,24 @@ class ProjectMemory:
         return digest.hexdigest()
 
     def existing_entry(self, receipt, today):
-        markers = tuple(
-            f"\n<!-- {label}-turn:{receipt} -->".encode("ascii") for label in ("project-memory", "codex")
-        )
-        overlap = max(map(len, markers)) - 1
-        for day in (today, today - timedelta(days=1)):
-            log = self.memory / f"{day}.md"
-            if log.is_file() and same_resolved_path(log):
-                # Receipts usually sit at the end. Include markers split across blocks.
-                with log.open("rb") as source:
-                    end = source.seek(0, os.SEEK_END)
-                    suffix = b""
-                    while end:
-                        start = max(0, end - 65536)
-                        source.seek(start)
-                        block = source.read(end - start) + suffix
-                        if any(marker in block for marker in markers):
-                            return log
-                        suffix = block[:overlap]
-                        end = start
+        import io
+
+        # Scan bytes first. Only a candidate file needs Markdown parsing from
+        # its beginning to determine whether the marker is inside a fence.
+        token = receipt.encode("ascii")
+        for log in self.journal_files(today):
+            with log.open("rb") as source:
+                tail = b""
+                while chunk := source.read(65536):
+                    block = tail + chunk
+                    if token in block:
+                        source.seek(0)
+                        with io.TextIOWrapper(source, encoding="utf-8-sig", errors="replace") as text:
+                            for line, kind in code_aware_lines(text):
+                                if kind is None and (match := RECEIPT_COMMENT.fullmatch(line)) and match[1] == receipt:
+                                    return log
+                        break
+                    tail = block[1 - len(token):]
         return None
 
     def append(self, markdown, receipt, title=None):
@@ -1140,18 +1191,54 @@ class ProjectMemory:
         if same_resolved_path(ignore) and not ignore.exists():
             atomic_write(ignore, b"*\n")
 
-    def start_turn(self, state, receipt, step=None, *, recoverable=False):
+    def record_error(self, stage, reason):
+        # Retain one local diagnostic. Never serialize event data, paths,
+        # exception messages, or a traceback into a project file.
+        detail = f"{datetime.now().isoformat(timespec='seconds')} {stage} {reason}"
+        path = self.runtime / "last-error.txt"
+        if not DIAGNOSTIC.fullmatch(detail) or not same_resolved_path(path):
+            return
+        try:
+            self.ensure_runtime()
+            atomic_write(path, (detail + "\n").encode("ascii"))
+        except OSError:
+            # Diagnostics are best effort, including on a read-only workspace.
+            return
+
+    @contextmanager
+    def diagnose(self, event):
+        try:
+            yield
+        except Exception as error:
+            reason = type(error).__name__
+            if isinstance(error, OSError) and error.errno is not None:
+                reason += f" errno={error.errno}"
+            self.record_error(event, reason)
+            raise
+
+    def start_turn(self, state, receipt, step=None, *, recoverable=False, first_invocation=True):
         self.ensure_runtime()
-        self.prune_state()
+        # Reserve this turn before the slow scan. A replay must keep the first
+        # snapshot, and a superseded scan must never recreate a finished turn.
+        reservation = {"receipt": receipt, "before": None, "mode": None, "step": step}
+        lock = self.runtime / ".turn.lock"
+        with append_lock(lock):
+            self.prune_state()
+            current = self.read_state(state)
+            if current is not None:
+                if current["receipt"] == receipt:
+                    return
+                if recoverable and (not first_invocation or current.get("step") == step):
+                    return
+            self.save_turn(state, reservation, recoverable)
         before = self.fingerprint()
-        baseline = {
-            "receipt": receipt,
-            "before": before,
-            "mode": self._last_scan_mode if before is not None else None,
-            "step": step,
-        }
-        with append_lock(self.runtime / ".turn.lock"):
-            self.save_turn(state, baseline, recoverable)
+        if before is None:
+            self.record_error("Baseline", "ScanLimit")
+            return
+        with append_lock(lock):
+            if self.read_state(state) == reservation:
+                baseline = dict(reservation, before=before, mode=self._last_scan_mode)
+                self.save_turn(state, baseline, recoverable)
 
     @staticmethod
     def save_turn(state, baseline, recoverable):
@@ -1233,6 +1320,8 @@ class ProjectMemory:
             expected_mode = baseline.get("mode")
             current_mode = self._last_scan_mode
             mode_compatible = expected_mode is None or current_mode is None or expected_mode == current_mode
+            if after is None or not mode_compatible:
+                self.record_error("StopScan", "ScanLimit" if after is None else "ScanModeChanged")
             needs_log = after is not None and mode_compatible and before != after
             if needs_log and self.existing_entry(receipt, date.today()):
                 # An active append may have completed during a slow scan.
@@ -1268,20 +1357,21 @@ def codex_hook(event):
     project = ProjectMemory(workspace_root(event["cwd"]))
     if not project.available() or project.uses_legacy_hooks():
         return {}
-    if name == "SessionStart":
-        return context(name, project.session_policy(session_id if valid_text(session_id) else None))
-    state = project.state_path(session_id)
-    if state is None:
-        return {}
-    receipt = sha256(f"{session_id}\0{turn_id}".encode()).hexdigest()[:32]
-    if name == "UserPromptSubmit":
-        project.start_turn(state, receipt)
-        return {}
-    baseline = project.read_state(state)
-    if baseline is None or baseline["receipt"] != receipt:
-        return {}
-    reason = project.finish_turn(state, baseline, not event.get("stop_hook_active"))
-    return {"decision": "block", "reason": reason} if reason else {}
+    with project.diagnose(name):
+        if name == "SessionStart":
+            return context(name, project.session_policy(session_id if valid_text(session_id) else None))
+        state = project.state_path(session_id)
+        if state is None:
+            return {}
+        receipt = sha256(f"{session_id}\0{turn_id}".encode()).hexdigest()[:32]
+        if name == "UserPromptSubmit":
+            project.start_turn(state, receipt)
+            return {}
+        baseline = project.read_state(state)
+        if baseline is None or baseline["receipt"] != receipt:
+            return {}
+        reason = project.finish_turn(state, baseline, not event.get("stop_hook_active"))
+        return {"decision": "block", "reason": reason} if reason else {}
 
 
 def antigravity_workspace(event):
@@ -1323,31 +1413,32 @@ def antigravity_hook(event):
     project = ProjectMemory(workspace)
     if not project.available():
         return {}
-    if name == "SessionStart":
-        session = f"antigravity:{conversation}" if valid_text(conversation) else None
-        return context(name, project.session_policy(session), antigravity=True)
-    state = project.state_path(f"antigravity:{conversation}")
-    if state is None:
-        return {}
-    baseline = project.read_state(state)
-    # A replayed first invocation still needs the original step and pending flag.
-    if baseline is None:
-        baseline = project.recover_turn(state)
-    if name == "PreInvocation":
-        step = event.get("initialNumSteps")
-        if baseline is not None and (
-            event.get("invocationNum") != 0 or baseline.get("step") == step
-        ):
+    with project.diagnose(name):
+        if name == "SessionStart":
+            session = f"antigravity:{conversation}" if valid_text(conversation) else None
+            return context(name, project.session_policy(session), antigravity=True)
+        state = project.state_path(f"antigravity:{conversation}")
+        if state is None:
             return {}
-        from uuid import uuid4
-        receipt = uuid4().hex
-        project.start_turn(state, receipt, step, recoverable=True)
-        return {}
-    if baseline is None:
-        return {}
-    may_continue = not event.get("continuationActive") and event.get("terminationReason") == "NO_TOOL_CALL"
-    reason = project.finish_turn(state, baseline, may_continue, retain_on_continue=True)
-    return {"decision": "continue", "reason": reason} if reason else {}
+        baseline = project.read_state(state)
+        # A replayed first invocation still needs the original step and pending flag.
+        if baseline is None:
+            baseline = project.recover_turn(state)
+        if name == "PreInvocation":
+            step = event.get("initialNumSteps")
+            if baseline is not None and (
+                event.get("invocationNum") != 0 or baseline.get("step") == step
+            ):
+                return {}
+            from uuid import uuid4
+            receipt = uuid4().hex
+            project.start_turn(state, receipt, step, recoverable=True, first_invocation=event.get("invocationNum") == 0)
+            return {}
+        if baseline is None:
+            return {}
+        may_continue = not event.get("continuationActive") and event.get("terminationReason") == "NO_TOOL_CALL"
+        reason = project.finish_turn(state, baseline, may_continue, retain_on_continue=True)
+        return {"decision": "continue", "reason": reason} if reason else {}
 
 
 def handle_hook(event):
@@ -1504,7 +1595,7 @@ def prepare_draft(project, args):
     if not same_resolved_path(draft):
         raise SystemExit("Unsafe draft path.")
     project.ensure_runtime()
-    print(memory_command("append", "--file", str(draft), receipt, workspace=project.root))
+    print(memory_command("append", "--file", str(draft), receipt, workspace=project.workspace))
 
 
 def clean_draft(draft, original, content):
@@ -1541,6 +1632,10 @@ def run_append(project, args):
     elif args.file is not None:
         candidate = args.file if args.file.is_absolute() or args.file.exists() else project.root / args.file
         candidate = candidate.absolute()
+        # A caller may supply the ordinary spelling of a long runtime path.
+        # Keep receipt binding and cleanup checks in the same namespace.
+        if project.root != project.workspace and candidate.is_relative_to(project.workspace):
+            candidate = project.root / candidate.relative_to(project.workspace)
         try:
             draft = candidate.resolve(strict=True)
             if not draft.is_file():

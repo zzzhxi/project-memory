@@ -163,6 +163,173 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertEqual(text.count(f"project-memory-turn:{receipt}"), 1)
         self.assertEqual(text.count("project-memory-turn:"), 9)
 
+    def test_historical_receipts_survive_archive_and_keep_retry_drafts(self):
+        project = hooks.ProjectMemory(self.workspace)
+        today = date.today()
+        self.memory.mkdir(parents=True)
+        old = self.memory / f"{today - timedelta(days=65)}.md"
+        receipt = "a" * 32
+        old.write_text(f"## Earlier\nbody\n<!-- codex-turn:{receipt} -->\n", encoding="utf-8-sig")
+        self.assertEqual(project.append("# Retry\nbody", receipt), (old, False))
+        yesterday = self.memory / f"{today - timedelta(days=1)}.md"
+        other = "b" * 32
+        yesterday.write_bytes(f"<!-- project-memory-turn:{other} -->\r\n".encode())
+        project.archive(today)
+        for token, path in ((receipt, old), (other, yesterday)):
+            self.assertEqual(project.append("# Retry\nbody", token), (self.memory / "archive" / path.name, False))
+        project.ensure_runtime()
+        draft = project.runtime / f"{receipt}.md"
+        draft.write_bytes(b"# Retry\nkeep me")
+        result = subprocess.run([sys.executable, str(SCRIPT), "append", "--file", str(draft), receipt],
+                                cwd=self.workspace, capture_output=True, encoding="utf-8", check=True)
+        self.assertIn(f"archive/{old.name}", result.stdout)
+        self.assertIn("已保留草稿", result.stderr)
+        self.assertTrue(draft.exists())
+        self.assertFalse(self.log.exists())
+
+    def test_receipt_examples_are_not_metadata(self):
+        project = hooks.ProjectMemory(self.workspace)
+        token = "3" * 32
+        marker = f"<!-- project-memory-turn:{token} -->"
+        example = f"# Example\n~~~md\n{marker}\n~~~\n{marker} trailing text"
+        project.append(example, None)
+        self.assertIsNone(project.existing_entry(token, date.today()))
+        self.assertIn("最近带回执的记录：未发现", project.status())
+        self.assertIn(marker + "\n~~~", project.read_memory())
+        self.assertIn(marker, project.search([token]))
+        self.assertEqual(project.append("# Actual\nwritten", token), (self.log, True))
+        self.assertEqual(project.append("# Retry\nskip", token), (self.log, False))
+        self.assertEqual(project.read_memory().count(token), 2)
+
+    def test_receipt_crosses_scan_boundary_after_fenced_legacy_example(self):
+        self.memory.mkdir(parents=True)
+        project = hooks.ProjectMemory(self.workspace)
+        token = "f" * 32
+        marker = f"<!-- codex-turn:{token} -->"
+        example = f"~~~\n{marker}\n~~~\n"
+        (self.memory / "MEMORY.md").write_text(example, encoding="ascii")
+        self.assertIn(marker, project.read_memory())
+        prefix = (example + "## History\n").encode().ljust(65536 - 20, b"x") + b"\n"
+        self.log.write_bytes(prefix + marker.encode())
+        self.assertEqual(project.existing_entry(token, date.today()), self.log)
+        self.assertEqual(project.append("# Retry\nskip", token), (self.log, False))
+
+    def test_git_status_does_not_extrapolate_from_one_ignored_file(self):
+        self.git("init", "-q")
+        project = hooks.ProjectMemory(self.workspace)
+        ignore = self.workspace / ".gitignore"
+        ignore.write_text(".workbuddy/memory/MEMORY.md\n", encoding="ascii")
+        self.assertNotIn("记忆目录已被忽略", project.git_status())
+        ignore.write_text(".workbuddy/memory/*\n!.workbuddy/memory/*.md\n", encoding="ascii")
+        self.assertIn("记忆目录未被忽略", project.git_status())
+        ignore.write_text(".workbuddy/memory/MEMORY.md\n", encoding="ascii")
+        project.append("# Task\nnote", None)
+        self.assertIn(self.log.name.encode(), self.git("ls-files", "--others", "--exclude-standard"))
+        self.assertIn("记忆目录未被忽略", project.git_status())
+        self.git("add", "--", str(self.log))
+        ignore.write_text(".workbuddy/memory/\n", encoding="ascii")
+        status = project.git_status()
+        self.assertIn("已有 1 个记忆文件被 Git 跟踪", status)
+        self.assertIn("记忆目录已被忽略", status)
+
+    def test_codex_replayed_submit_preserves_first_fingerprint(self):
+        self.codex("UserPromptSubmit")
+        project = hooks.ProjectMemory(self.workspace)
+        state = project.state_path("session")
+        first = project.read_state(state)
+        (self.workspace / "result.txt").touch()
+        self.codex("UserPromptSubmit")
+        self.assertEqual(project.read_state(state), first)
+        self.assertIn(first["receipt"], self.codex("Stop")["reason"])
+        self.assertEqual(self.codex("Stop"), {})
+
+    def test_slow_start_cannot_overwrite_newer_start_or_resurrect_after_stop(self):
+        for recoverable in (False, True):
+            for finish in (False, True):
+                with self.subTest(recoverable=recoverable, finish=finish):
+                    project = hooks.ProjectMemory(self.workspace)
+                    state = project.state_path(f"overlap-{recoverable}-{finish}")
+                    newer = hooks.ProjectMemory(self.workspace)
+
+                    def overlapping_scan():
+                        newer.start_turn(state, "b" * 32, step=2, recoverable=recoverable)
+                        if finish:
+                            newer.finish_turn(state, newer.read_state(state), False, retain_on_continue=recoverable)
+                        return "1" * 64
+
+                    with patch.object(project, "fingerprint", side_effect=overlapping_scan):
+                        project.start_turn(state, "a" * 32, step=1, recoverable=recoverable)
+                    if finish:
+                        self.assertFalse(state.exists())
+                        self.assertFalse(state.with_suffix(".backup").exists())
+                    else:
+                        self.assertEqual(newer.read_state(state)["receipt"], "b" * 32)
+                        if recoverable:
+                            self.assertEqual(state.read_bytes(), state.with_suffix(".backup").read_bytes())
+
+    def test_hook_diagnostic_is_local_bounded_and_contains_no_event_data(self):
+        project = hooks.ProjectMemory(self.workspace)
+        project.ensure_runtime()
+        diagnostic = project.runtime / "last-error.txt"
+        # A directory where a lock file is expected forces a real OS error on both hosts.
+        (project.runtime / ".turn.lock").mkdir()
+        self.assertEqual(self.codex("UserPromptSubmit", prompt="private", session_id="private"), {})
+        first = diagnostic.read_text(encoding="ascii")
+        self.assertRegex(first, r"^\S+ UserPromptSubmit \w+Error errno=\d+\n$")
+        self.assertNotIn("private", first)
+        self.assertEqual(self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=1), {})
+        second = diagnostic.read_text(encoding="ascii")
+        self.assertRegex(second, r"^\S+ PreInvocation \w+Error errno=\d+\n$")
+        self.assertNotIn("UserPromptSubmit", second)
+        self.assertIn(second.strip(), project.status())
+        self.assertFalse(self.memory.exists())
+        self.assertNotIn(second.strip(), project.session_policy())
+        diagnostic.write_text("private\nunexpected text", encoding="ascii")
+        self.assertNotIn("private", project.status())
+        with patch.object(hooks, "atomic_write", side_effect=PermissionError("private")):
+            project.record_error("Baseline", "ScanLimit")
+        self.assertEqual(diagnostic.read_text(encoding="ascii"), "private\nunexpected text")
+
+    def test_long_windows_state_path_handles_both_hosts_and_draft(self):
+        root = self.workspace / ("x" * max(10, 206 - len(str(self.workspace))))
+        root.mkdir()
+        project = hooks.ProjectMemory(root)
+        for session, start, stop in (
+            ("s", dict(hook_event_name="UserPromptSubmit", session_id="s", turn_id="t"),
+             dict(hook_event_name="Stop", session_id="s", turn_id="t")),
+            ("antigravity:c", dict(hookEventName="PreInvocation", conversationId="c", invocationNum=0,
+                                  initialNumSteps=1),
+             dict(hookEventName="Stop", conversationId="c", terminationReason="NO_TOOL_CALL", fullyIdle=True)),
+        ):
+            fields = dict(cwd=str(root), workspacePaths=[str(root)])
+            state = project.state_path(session)
+            self.assertGreaterEqual(len(str(state)), 260)
+            self.invoke({**start, **fields}, cwd=root)
+            baseline = project.read_state(state)
+            self.assertIsNotNone(baseline)
+            self.assertEqual(hooks.turn_receipt(project, state.stem, None), baseline["receipt"])
+            command = subprocess.check_output(
+                [sys.executable, str(SCRIPT), "draft", "--session", state.stem, "--workspace", str(root)],
+                cwd=root, encoding="utf-8",
+            ).strip()
+            draft = project.runtime / (baseline["receipt"] + ".md")
+            draft.write_bytes(b"# Long path\nbody")
+            ordinary = root / ".workbuddy" / ".hook-state" / draft.name
+            with self.assertRaisesRegex(SystemExit, "does not match"):
+                hooks.run_append(project, hooks.parse_append_args(["--file", str(ordinary), "e" * 32]))
+            self.assertTrue(draft.exists())
+            if session.startswith("antigravity"):
+                state.unlink()
+                self.assertEqual(project.recover_turn(state), baseline)
+            (root / "source.txt").write_text(session, encoding="utf-8")
+            self.assertIn(baseline["receipt"], self.invoke({**stop, **fields}, cwd=root)["reason"])
+            self.run_session_command(command, cwd=root)
+            self.assertFalse(draft.exists())
+            self.assertIsNotNone(project.existing_entry(baseline["receipt"], date.today()))
+            self.assertEqual(self.invoke({**stop, **fields}, cwd=root), {})
+            self.assertFalse(state.exists())
+            self.assertFalse(state.with_suffix(".backup").exists())
+
     def test_nested_mount_does_not_notice_git_ignored_files_or_sibling_changes(self):
         self.git("init", "-q")
         (self.workspace / ".gitignore").write_text("generated/\n", encoding="ascii")
@@ -180,6 +347,16 @@ class ProjectMemoryHooks(unittest.TestCase):
             self.antigravity("Stop", fullyIdle=True, terminationReason="NO_TOOL_CALL", **fields)["decision"],
             "continue",
         )
+        self.assert_nested_continuation_cleans_state(fields)
+
+    def assert_nested_continuation_cleans_state(self, fields):
+        state = hooks.ProjectMemory(self.child).state_path("antigravity:conversation")
+        self.assertTrue(state.exists())
+        self.assertTrue(state.with_suffix(".backup").exists())
+        self.assertEqual(self.antigravity("Stop", fullyIdle=True, continuationActive=True,
+                                        terminationReason="NO_TOOL_CALL", **fields), {})
+        self.assertFalse(state.exists())
+        self.assertFalse(state.with_suffix(".backup").exists())
 
     def test_memory_changes_do_not_count_as_workspace_changes(self):
         self.codex("UserPromptSubmit")
@@ -206,6 +383,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertEqual(stop["decision"], "continue")
         self.assertNotIn("project_memory.py", stop["reason"])
         self.assertRegex(stop["reason"], r"[a-f0-9]{32}")
+        self.assert_nested_continuation_cleans_state(fields)
 
     def link_directory(self, link, outside):
         try:
@@ -316,13 +494,13 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertEqual(self.antigravity("SessionStart", cwd="", workspacePaths=[]), {})
         self.assertEqual(self.antigravity("SessionStart", cwd=str(self.root)), {})
 
-    def run_session_command(self, command_line):
+    def run_session_command(self, command_line, cwd=None):
         if os.name == "nt":
             encoded = base64.b64encode(command_line.encode("utf-16le")).decode()
             args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
         else:
             args = ["sh", "-c", command_line]
-        return subprocess.run(args, cwd=self.child, check=True, capture_output=True)
+        return subprocess.run(args, cwd=cwd or self.child, check=True, capture_output=True)
 
     def prepare_command(self, policy, receipt=None):
         line = next(line for line in policy.splitlines() if line.startswith("草稿准备命令："))
@@ -974,6 +1152,7 @@ class ProjectMemoryHooks(unittest.TestCase):
             patch.object(project, "scanned_paths", side_effect=AssertionError("unexpected walk")),
         ):
             self.assertIsNone(project.finish_turn(state, baseline, True))
+        self.assertIn("StopScan ScanLimit", project.status())
         self.assertFalse(state.exists())
 
         # Git timeout during start_turn should store step, avoid re-running timeout in the same turn, and clean state.
@@ -1011,6 +1190,7 @@ class ProjectMemoryHooks(unittest.TestCase):
                 {},
             )
         self.assertFalse(ag_state.exists())
+        self.assertIn("Baseline ScanLimit", project.status())
 
         # Scan mode mismatch (start with git, stop with directory walk) should fail open without false positive.
         mismatch_state = project.state_path("mode-mismatch")
@@ -1020,6 +1200,7 @@ class ProjectMemoryHooks(unittest.TestCase):
         with patch.object(hooks, "git_output", return_value=None):
             self.assertIsNone(project.finish_turn(mismatch_state, mismatch_baseline, True))
         self.assertFalse(mismatch_state.exists())
+        self.assertIn("StopScan ScanModeChanged", project.status())
 
     def test_append_cli_handles_help_leading_options_and_dash_markdown(self):
         for flag in ("--help", "-h"):
@@ -2065,14 +2246,14 @@ class ProjectMemoryHooks(unittest.TestCase):
             self.assertTrue(symlink_target.exists())
 
     def test_actionable_hints_concise_policy_and_matching_release_manifests(self):
-        # Manifests match 0.8.0 and match plugin_version().
+        # Manifests match 0.8.1 and match plugin_version().
         codex_manifest = json.loads((PACKAGE / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
         ag_manifest = json.loads((PACKAGE / ".antigravity-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(codex_manifest["version"], "0.8.0")
-        self.assertEqual(ag_manifest["version"], "0.8.0")
-        self.assertEqual(hooks.plugin_version(), "0.8.0")
+        self.assertEqual(codex_manifest["version"], "0.8.1")
+        self.assertEqual(ag_manifest["version"], "0.8.1")
+        self.assertEqual(hooks.plugin_version(), "0.8.1")
 
-        # memory-policy.md stays concise and encodes core 0.8.0 rules.
+        # memory-policy.md stays concise and encodes core 0.8.1 rules.
         policy = (PACKAGE / "hooks" / "memory-policy.md").read_text(encoding="utf-8").strip()
         self.assertLessEqual(len(policy), 300)
         for phrase in (
@@ -2107,7 +2288,7 @@ class ProjectMemoryHooks(unittest.TestCase):
             [sys.executable, str(SCRIPT), "status", "--workspace", str(self.workspace)],
             cwd=self.child, capture_output=True, encoding="utf-8", check=True,
         ).stdout
-        self.assertIn("Project Memory 0.8.0", status_out)
+        self.assertIn("Project Memory 0.8.1", status_out)
         self.assertIn("仅在本机保留时请在根 .gitignore 手动加入 `.workbuddy/memory/`", status_out)
         self.assertFalse((self.workspace / ".gitignore").exists())
 
