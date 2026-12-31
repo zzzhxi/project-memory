@@ -4,14 +4,16 @@ import hashlib
 import io
 import json
 import os
+import re
 import time
 from datetime import date
+from functools import wraps
 from pathlib import Path
 from uuid import uuid4
 
 
 SCHEMA_VERSION = 3
-PARSER_VERSION = 3
+PARSER_VERSION = 4
 INDEX_FILENAME = "index.sqlite3"
 BUSY_TIMEOUT_MS = 200
 RACY_CLEAN_WINDOW_NS = 2_000_000_000
@@ -78,13 +80,18 @@ def _open_db(path, *, readonly=False):
 
     path_str = str(path)
     if readonly:
-        # Windows extended-length paths (\\?\, \\?\UNC\) produce invalid file://%3F/... URIs
-        # via Path.as_uri(); open directly and enforce PRAGMA query_only = ON instead.
+        # SQLite mode=ro may still create WAL/SHM files. A checkpointed WAL
+        # database can be read as immutable. Never ignore a live WAL.
+        with path.open("rb") as source:
+            wal = source.read(20)[18:20] == b"\x02\x02"
+        wal_path = path.with_name(path.name + "-wal")
+        if wal and wal_path.is_file() and wal_path.stat().st_size:
+            raise OSError("Live WAL requires a direct Markdown read")
         if os.name == "nt" and path_str.startswith("\\\\?\\"):
-            conn = sqlite3.connect(path_str, timeout=BUSY_TIMEOUT_MS / 1000.0)
-        else:
-            uri = path.as_uri() + "?mode=ro"
-            conn = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_MS / 1000.0)
+            normal = path_str[4:]
+            path = Path("\\\\" + normal[4:] if normal.startswith("UNC\\") else normal)
+        uri = path.as_uri() + "?mode=ro" + ("&immutable=1" if wal else "")
+        conn = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_MS / 1000.0)
     else:
         conn = sqlite3.connect(path_str, timeout=BUSY_TIMEOUT_MS / 1000.0)
     try:
@@ -306,6 +313,8 @@ def _parse_file_for_index(project, hooks_mod, file_info):
         scope_tag = "a" + hashlib.sha256(rel_path.rsplit("/", 1)[-1].encode("utf-8")).hexdigest()[:7]
 
     gov_mod = hooks_mod._load_memory_governance()
+    if gov_mod is None:
+        raise RuntimeError("缺少 memory_governance.py，拒绝写入不完整的治理索引。")
     occ_counts = {}
     parsed_sections = []
     for order, (display_title, heading_num, heading_line, body_lines, explicit_ids) in enumerate(sections):
@@ -333,10 +342,7 @@ def _parse_file_for_index(project, hooks_mod, file_info):
             id_kind = "derived"
         explicit_ids_json = json.dumps(unique_explicit, ensure_ascii=False, separators=(",", ":"))
 
-        if gov_mod is not None:
-            sig = gov_mod.extract_task_governance_signals(heading_line, body_lines)
-        else:
-            sig = {"type": None, "type_explicit": False, "events": [], "claims": {}}
+        sig = gov_mod.extract_task_governance_signals(heading_line, body_lines)
         gov_events_json = json.dumps(sig["events"], ensure_ascii=False, separators=(",", ":"))
         claims_json = json.dumps(sig["claims"], ensure_ascii=False, separators=(",", ":"))
 
@@ -981,8 +987,7 @@ def load_recall_tasks(project, hooks_mod, *, since=None, today=None, fts_terms=N
                 JOIN sections s ON s.id = sections_fts.rowid
                 JOIN files f ON f.id = s.file_id
                 WHERE {' AND '.join(where_parts)}
-                ORDER BY bm25(sections_fts) ASC
-                LIMIT 600
+                ORDER BY f.source_rank ASC, f.sort_key DESC, s.section_order ASC
                 """,
                 params,
             ).fetchall()
@@ -1103,6 +1108,7 @@ def load_governance_tasks(project, hooks_mod, *, today=None, readonly=False):
             except Exception:
                 pass
 
+    gov = hooks_mod._load_memory_governance()
     out = []
     for (
         task_id, id_kind, explicit_ids_json,
@@ -1115,8 +1121,11 @@ def load_governance_tasks(project, hooks_mod, *, today=None, readonly=False):
             body_lines = json.loads(body_json)
             if not any(line.strip() for _, line in body_lines):
                 continue
+        events = json.loads(gov_events_json)
+        wrapper = bool(events and gov.is_governance_wrapper(display_title, json.loads(body_json), events, hooks_mod))
         out.append({
             "task_id": task_id,
+            "wrapper": wrapper,
             "id_kind": id_kind,
             "explicit_ids": json.loads(explicit_ids_json),
             "rel_path": rel_path,
@@ -1129,7 +1138,7 @@ def load_governance_tasks(project, hooks_mod, *, today=None, readonly=False):
             "heading_line": heading_line,
             "type": task_type,
             "type_explicit": bool(type_explicit),
-            "events": json.loads(gov_events_json),
+            "events": events,
             "claims": json.loads(claims_json),
         })
     return out

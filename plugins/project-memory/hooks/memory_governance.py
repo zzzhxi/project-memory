@@ -54,7 +54,6 @@ GOV_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 GOV_BASIS_SPLIT_RE = re.compile(r"[｜|；;][ \t]*(?:依据|原因|reason)[：:][ \t]*(?P<reason>.+)$", re.IGNORECASE)
-HEADING_TIME_RE = re.compile(r"^ {0,3}#{1,2}[ \t]+(\d{1,2}:\d{2})(?::(\d{2}))?(?:[ \t]+|$)")
 
 VALID_TASK_ID_RE = re.compile(
     r"^(?:t_[0-9a-f]{12}|d_(?:mem|\d{8}|a[0-9a-f]{7})_[1-9]\d*_[0-9a-f]{12})$"
@@ -324,15 +323,32 @@ def extract_task_governance_signals(heading_line: str | None, body_lines):
     }
 
 
-def _heading_time_key(heading_line: str | None) -> str:
-    if not heading_line:
-        return ""
-    m = HEADING_TIME_RE.match(heading_line)
-    if not m:
-        return ""
-    hh, mm = m.group(1).split(":")
-    ss = m.group(2) or "00"
-    return f"{int(hh):02d}:{mm}:{ss}"
+def is_governance_wrapper(title, body_lines, events, hooks_mod):
+    """Only recognize complete, generated records, never a user's title prefix."""
+    if len(events) != 1 or not events[0].get("valid"):
+        return False
+    ev = events[0]
+    tid = ev["target_id"]
+    by = ev.get("replacement_id")
+    clean = hooks_mod.HEADING_TIME.sub("", hooks_mod.normalize_title(title or ""))
+    lines = [(n, line) for n, line in body_lines if line.strip()]
+    if len(lines) != 2 or lines[1][0] != ev["line"]:
+        return False
+    loc = r"(?:MEMORY\.md|(?:archive/)?[^/\\\r\n]+\.md):L[1-9]\d*"
+    patterns = {
+        "supersede": (f"治理更正：替代 {tid}", f"- 将 {tid}（{loc}）标记为由 {by} 替代。"),
+        "invalidate": (f"停止召回：{tid}", f"- 停止默认召回 {tid}（原位置：{loc}）。"),
+        "restore": (f"恢复召回：{tid}", f"- 恢复任务 {tid}（原位置：{loc}）为有效状态。"),
+    }
+    expected = patterns.get(ev["op"])
+    return bool(expected and clean == expected[0] and re.fullmatch(expected[1], lines[0][1]))
+
+
+def _replay_key(rec, line):
+    # Undated summary rules form a baseline. Within a log, physical
+    # append order remains authoritative even when the local clock moves back.
+    return (rec["file_date"] or "", rec["rel_path"] == "MEMORY.md",
+            Path(rec["rel_path"]).name, rec["section_order"], line)
 
 
 def _load_governance_inputs(project, hooks_mod, *, today=None, use_index=True, readonly=False):
@@ -383,6 +399,7 @@ def _load_governance_inputs(project, hooks_mod, *, today=None, use_index=True, r
             "type_explicit": sig["type_explicit"],
             "events": sig["events"],
             "claims": sig["claims"],
+            "wrapper": is_governance_wrapper(task["display_title"], task["body_lines"], sig["events"], hooks_mod),
         })
     return out
 
@@ -428,22 +445,14 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
     tasks_state: dict[str, dict] = {}
     task_meta: dict[str, dict] = {}
     task_creation_key: dict[str, tuple] = {}
-    wrapper_title_re = re.compile(r"^(?:治理更正|停止召回|恢复召回)：")
     for rec in records:
         tid = rec["task_id"]
         if tid in ambiguous_ids:
             continue
         task_meta[tid] = rec
-        date_key = rec["file_date"] or ("9999-99-99" if rec["rel_path"] == "MEMORY.md" else "0000-00-00")
-        time_key = _heading_time_key(rec["heading_line"])
-        is_summary = 1 if rec["rel_path"] == "MEMORY.md" else 0
-        task_creation_key[tid] = (date_key, time_key, is_summary, rec["section_order"], rec["start_line"])
+        task_creation_key[tid] = _replay_key(rec, rec["start_line"])
         raw_title = rec["display_title"] or (rec["heading_line"] or "").lstrip("# ").strip() or "(无标题)"
-        clean_title = hooks_mod.HEADING_TIME.sub("", hooks_mod.normalize_title(raw_title)).strip()
-        is_wrapper = bool(
-            any(ev.get("valid") for ev in rec["events"])
-            and wrapper_title_re.match(clean_title)
-        )
+        is_wrapper = rec.get("wrapper", False)
         tasks_state[tid] = {
             "task_id": tid,
             "type": rec["type"],
@@ -467,9 +476,8 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
     # Collect all events with archive-invariant chronological keys
     all_events = []
     for rec in records:
-        date_key = rec["file_date"] or ("9999-99-99" if rec["rel_path"] == "MEMORY.md" else "0000-00-00")
-        time_key = _heading_time_key(rec["heading_line"])
-        is_summary = 1 if rec["rel_path"] == "MEMORY.md" else 0
+        if rec["task_id"] in ambiguous_ids:
+            continue
         for ev in rec["events"]:
             if not ev.get("valid"):
                 diagnostics.append({
@@ -481,7 +489,7 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
                 })
                 continue
             all_events.append((
-                (date_key, time_key, is_summary, rec["section_order"], ev["line"]),
+                _replay_key(rec, ev["line"]),
                 rec,
                 ev,
             ))
@@ -499,7 +507,24 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
             curr = st["superseded_by"] if st else None
         return False
 
-    seen_same_task_sigs = set()
+    # Keep unresolved review edges separate from lifecycle transitions.
+    pending_reviews = defaultdict(dict)
+    seen_relations = set()
+
+    def unlink_superseder(tid):
+        prev = tasks_state[tid]["superseded_by"]
+        if prev is not None:
+            old = tasks_state[prev]
+            old["supersedes"].remove(tid)
+            old["relations"] = [rel for rel in old["relations"]
+                                if rel["type"] != "supersedes" or rel["target_id"] != tid]
+            tasks_state[tid]["superseded_by"] = None
+
+    def clear_review(tid):
+        for peer in pending_reviews.pop(tid, {}):
+            if peer:
+                pending_reviews[peer].pop(tid, None)
+                explicitly_resolved_pairs.add(tuple(sorted((tid, peer))))
     valid_event_count = 0
     explicitly_resolved_pairs: set[tuple[str, str]] = set()
     restored_at: dict[str, tuple] = {}
@@ -536,7 +561,7 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
             continue
 
         same_task_sig = (source_id, op, target_id, replacement_id, other_id, reason)
-        if same_task_sig in seen_same_task_sigs:
+        if op in ("reference", "relate") and same_task_sig in seen_relations:
             diagnostics.append({
                 "code": "duplicate_event",
                 "source": rec["rel_path"],
@@ -597,6 +622,14 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
                     "detail": f"任务 {target_id} 不能替代自身。",
                 })
                 continue
+            replacement = tasks_state[replacement_id]
+            if replacement["is_governance_wrapper"] or replacement["status"] == "invalidated":
+                diagnostics.append({
+                    "code": "inactive_replacement", "source": rec["rel_path"], "line": ev["line"],
+                    "source_task_id": source_id, "target_id": target_id,
+                    "detail": "已停用的任务或纯治理记录不能作为替代结论。",
+                })
+                continue
             if _creates_supersede_cycle(target_id, replacement_id):
                 diagnostics.append({
                     "code": "supersede_cycle",
@@ -608,10 +641,9 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
                 })
                 continue
 
+            clear_review(target_id)
             # Clear any previous superseder link if target is being re-superseded
-            prev_by = target_st["superseded_by"]
-            if prev_by and prev_by in tasks_state and target_id in tasks_state[prev_by]["supersedes"]:
-                tasks_state[prev_by]["supersedes"].remove(target_id)
+            unlink_superseder(target_id)
 
             target_st["status"] = "superseded"
             target_st["superseded_by"] = replacement_id
@@ -626,28 +658,20 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
                 rep_st["relations"].append(rel_rec)
             rep_st["history"].append(history_entry)
             explicitly_resolved_pairs.add(tuple(sorted((target_id, replacement_id))))
-            seen_same_task_sigs.add(same_task_sig)
             valid_event_count += 1
 
         elif op == "invalidate":
-            prev_by = target_st["superseded_by"]
-            if prev_by and prev_by in tasks_state and target_id in tasks_state[prev_by]["supersedes"]:
-                tasks_state[prev_by]["supersedes"].remove(target_id)
+            clear_review(target_id)
+            unlink_superseder(target_id)
             target_st["status"] = "invalidated"
             target_st["superseded_by"] = None
             target_st["suppression_reason"] = reason
             target_st["history"].append(history_entry)
-            seen_same_task_sigs.add(same_task_sig)
             valid_event_count += 1
 
         elif op == "restore":
-            prev_by = target_st["superseded_by"]
-            if prev_by and prev_by in tasks_state and target_id in tasks_state[prev_by]["supersedes"]:
-                tasks_state[prev_by]["supersedes"].remove(target_id)
-            for other in list(target_st["conflict_with"]):
-                explicitly_resolved_pairs.add(tuple(sorted((target_id, other))))
-                if other in tasks_state and target_id in tasks_state[other]["conflict_with"]:
-                    tasks_state[other]["conflict_with"].remove(target_id)
+            unlink_superseder(target_id)
+            clear_review(target_id)
             target_st["status"] = "active"
             target_st["superseded_by"] = None
             target_st["suppression_reason"] = None
@@ -655,7 +679,6 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
             target_st["conflict_reasons"] = []
             target_st["history"].append(history_entry)
             restored_at[target_id] = ev_key
-            seen_same_task_sigs.add(same_task_sig)
             valid_event_count += 1
 
         elif op == "needs_review":
@@ -669,20 +692,17 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
                     "detail": f"待核实事件的关联任务 {other_id} 无效或不存在。",
                 })
                 continue
-            target_st["status"] = "needs_review"
-            if reason not in target_st["conflict_reasons"]:
-                target_st["conflict_reasons"].append(reason)
-            if other_id and other_id not in target_st["conflict_with"]:
-                target_st["conflict_with"].append(other_id)
-                other_st = tasks_state[other_id]
-                if other_st["status"] == "active":
-                    other_st["status"] = "needs_review"
-                if target_id not in other_st["conflict_with"]:
-                    other_st["conflict_with"].append(target_id)
-                if reason not in other_st["conflict_reasons"]:
-                    other_st["conflict_reasons"].append(reason)
+            if target_st["status"] != "active" or (other_id and tasks_state[other_id]["status"] != "active"):
+                diagnostics.append({
+                    "code": "inactive_review", "source": rec["rel_path"], "line": ev["line"],
+                    "source_task_id": source_id, "target_id": target_id,
+                    "detail": "已停用或替代的任务须先恢复才能标为待核实。",
+                })
+                continue
+            pending_reviews[target_id][other_id] = reason
+            if other_id:
+                pending_reviews[other_id][target_id] = reason
             target_st["history"].append(history_entry)
-            seen_same_task_sigs.add(same_task_sig)
             valid_event_count += 1
 
         elif op in ("reference", "relate"):
@@ -697,12 +717,12 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
                 })
                 continue
             rel_type = "references" if op == "reference" else "relates"
+            seen_relations.add(same_task_sig)
             src_st = tasks_state[source_id]
             rel_rec = {"type": rel_type, "target_id": target_id, "reason": reason, "source": ev_source}
             if rel_rec not in src_st["relations"]:
                 src_st["relations"].append(rel_rec)
             target_st["history"].append(history_entry)
-            seen_same_task_sigs.add(same_task_sig)
             valid_event_count += 1
 
     # Detect unresolved implicit contradictions among ACTIVE convention tasks (never auto-pick by date!)
@@ -716,31 +736,44 @@ def evaluate_governance(project, hooks_mod, *, today=None, use_index=True, reado
         for subj, val in rec["claims"].items():
             claims_by_subject[subj].append((tid, val))
 
+    for tid, peers in pending_reviews.items():
+        st = tasks_state[tid]
+        st["conflict_with"] = [peer for peer in peers if peer]
+        st["conflict_reasons"] = list(dict.fromkeys(peers.values()))
+
+    # Group identical claims before comparison. Sets avoid linear membership
+    # checks per edge when many tasks describe the same two releases.
+    seen_peers = {}
+    seen_reasons = {}
     for subj, entries in sorted(claims_by_subject.items()):
-        distinct_vals = {val for _, val in entries}
-        if len(distinct_vals) <= 1:
-            continue
-        for i in range(len(entries)):
-            tid_a, val_a = entries[i]
-            for j in range(i + 1, len(entries)):
-                tid_b, val_b = entries[j]
-                if val_a == val_b:
-                    continue
-                if tuple(sorted((tid_a, tid_b))) in explicitly_resolved_pairs:
-                    continue
-                # Respect an explicit restore event recorded AFTER both conflicting tasks existed.
-                pair_created = max(task_creation_key[tid_a], task_creation_key[tid_b])
-                ra, rb = restored_at.get(tid_a), restored_at.get(tid_b)
-                if (ra is not None and ra > pair_created) or (rb is not None and rb > pair_created):
-                    continue
+        groups = defaultdict(list)
+        for tid, value in entries:
+            groups[value].append(tid)
+        values = sorted(groups)
+        for i, val_a in enumerate(values):
+            for val_b in values[i + 1:]:
                 reason = f"未显式替代的约定冲突（{subj}：{val_a} vs {val_b}），请核实或用 govern supersede 明确替代"
-                for left, right in ((tid_a, tid_b), (tid_b, tid_a)):
-                    st_l = tasks_state[left]
-                    st_l["status"] = "needs_review"
-                    if right not in st_l["conflict_with"]:
-                        st_l["conflict_with"].append(right)
-                    if reason not in st_l["conflict_reasons"]:
-                        st_l["conflict_reasons"].append(reason)
+                for tid_a in groups[val_a]:
+                    for tid_b in groups[val_b]:
+                        if tuple(sorted((tid_a, tid_b))) in explicitly_resolved_pairs:
+                            continue
+                        pair_created = max(task_creation_key[tid_a], task_creation_key[tid_b])
+                        if restored_at.get(tid_a, ()) > pair_created or restored_at.get(tid_b, ()) > pair_created:
+                            continue
+                        for left, right in ((tid_a, tid_b), (tid_b, tid_a)):
+                            st = tasks_state[left]
+                            if left not in seen_peers:
+                                seen_peers[left] = set(st["conflict_with"])
+                                seen_reasons[left] = set(st["conflict_reasons"])
+                            if right not in seen_peers[left]:
+                                seen_peers[left].add(right)
+                                st["conflict_with"].append(right)
+                            if reason not in seen_reasons[left]:
+                                seen_reasons[left].add(reason)
+                                st["conflict_reasons"].append(reason)
+    for st in tasks_state.values():
+        if st["conflict_reasons"]:
+            st["status"] = "needs_review"
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -952,6 +985,10 @@ def run_govern_state_change(
             replacement_task = recall_mod.resolve_task_by_id(project, hooks_mod, by_id, today=today)
             if replacement_task["task_id"] == target_task["task_id"]:
                 raise ValueError("替代任务不能与目标任务相同。")
+            replacement = gov_before["tasks"].get(replacement_task["task_id"])
+            if (not replacement or replacement["status"] not in ("active", "needs_review")
+                    or replacement["is_governance_wrapper"]):
+                raise ValueError("替代任务必须是可召回的有效任务，请先恢复或选择其他任务。")
             # Check for supersede cycle before preview/apply
             curr = replacement_task["task_id"]
             visited = set()
@@ -973,7 +1010,12 @@ def run_govern_state_change(
                 raise ValueError("supersede 需要指定 --by <替代任务ID>，或同时提供 --body（及可选 --title）写入替代任务。")
             event_line = f"- 治理：替代 {target_task['task_id']}｜依据：{reason_clean}"
             entry_title = (title or f"更正：{target_task['display_title'] or target_task['task_id']}").strip()
-            entry_body = f"{body.strip()}\n{event_line}"
+            # task_entry consumes a leading ## as an alternative task title,
+            # even with --title. Preserve it as an inner heading instead.
+            content = body.strip()
+            if content.startswith("##") and hooks_mod.DRAFT_HEADING.match(content.split("\n", 1)[0]):
+                content = "#" + content
+            entry_body = f"{content}\n{event_line}"
         impact_notes = [
             f"目标任务 {target_task['task_id']} 状态将从「{STATUS_LABELS_ZH.get(current_status, current_status)}」变为「已替代」。",
             "默认 `recall` 将不再直接返回旧记录，而是返回当前有效的替代结论并标注替代来源。",
@@ -1010,7 +1052,18 @@ def run_govern_state_change(
     for body_line, kind in hooks_mod.code_aware_lines(entry_body.splitlines()):
         if kind is None and (hm := hooks_mod.DRAFT_HEADING.match(body_line)) and hm[1] == "#":
             raise ValueError("正文 --body 中不能包含一级标题 `#`，请改用 `###` 小节以免拆分为多个任务。")
-    hooks_mod.task_entry(entry_body, entry_title, datetime.now(), include_task_ids=False)
+    rendered = hooks_mod.task_entry(entry_body, entry_title, datetime.now(), include_task_ids=False)
+    lines = rendered.split("\n")
+    events = []
+    for line, kind in hooks_mod.code_aware_lines(lines):
+        if kind is not None:
+            continue
+        if hooks_mod.TASK_ID_COMMENT.fullmatch(line) or hooks_mod.RECEIPT_COMMENT.fullmatch(line):
+            raise ValueError("--body 不能附加任务 ID 或回执。")
+        if GOV_PREFIX_RE.match(line):
+            events.append(line)
+    if events != [event_line] or not parse_governance_line(event_line, 0)["valid"]:
+        raise ValueError("生成的治理事件无效或 --body 附加了其他治理事件。")
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -1040,11 +1093,15 @@ def run_govern_state_change(
         return payload
 
     log_path, _ = project.append(entry_body, receipt=None, title=entry_title)
-    _cleanup_stale_index_temps(project, hooks_mod)
     gov_after = evaluate_governance(project, hooks_mod, today=today, use_index=False)
     after_st = gov_after["tasks"].get(target_task["task_id"])
     payload["applied_log"] = log_path.relative_to(project.root).as_posix()
     payload["new_status"] = after_st["status"] if after_st else None
+    expected = {"supersede": "superseded", "suppress": "invalidated", "restore": "active"}[action]
+    if payload["new_status"] != expected or (
+        action == "supersede" and not resolve_active_replacement(gov_after, target_task["task_id"])
+    ):
+        raise RuntimeError("治理事件已追加，但当前状态不符合预期，请运行 govern suggest 核对。")
     return payload
 
 
@@ -1613,6 +1670,13 @@ def _inspect_index_readonly(project, hooks_mod, *, today=None):
     except OSError:
         pass
 
+    wal = db_path.with_name(db_path.name + "-wal")
+    if wal.is_file() and wal.stat().st_size:
+        return {
+            "state": "wal_pending", "available": True, "bytes": size_bytes,
+            "sqlite_version": cap["sqlite_version"],
+            "recovery": "有未合并的 WAL，暂不打开索引。待写入结束后再次检查。",
+        }
     conn = None
     try:
         conn = idx._open_db(db_path, readonly=True)
@@ -1843,6 +1907,7 @@ def format_doctor_text(report: dict) -> str:
     idx = report["index"]
     idx_labels = {
         "ready": "已就绪",
+        "wal_pending": "存在 WAL，已跳过检查",
         "stale": "已过期",
         "not_built": "未建立",
         "corrupt": "已损坏",
@@ -2042,8 +2107,5 @@ def format_explain_text(hooks_mod, payload: dict) -> str:
     if payload["filtered_out"]:
         lines.append(f"\n### 过滤与去重原因（共 {len(payload['filtered_out'])} 条，展示前 10 条）")
         for fitem in payload["filtered_out"][:10]:
-            extra = f"（{fitem['detail']}）" if fitem.get("detail") else ""
-            lines.append(
-                f"- [{fitem['reason']}] {fitem['task_id']} | {hooks_mod.clip(fitem['title'], 46)}{extra}"
-            )
+            lines.append(f"- [{fitem['reason']}] {fitem['task_id']}")
     return "\n".join(lines)

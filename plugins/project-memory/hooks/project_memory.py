@@ -1127,7 +1127,7 @@ class ProjectMemory:
         )
         if as_json:
             return json.dumps(payload, ensure_ascii=False, indent=2)
-        return mod.format_recall_text(_self_module(), payload, query)
+        return mod.format_recall_text(_self_module(), payload, query, include_history=include_history)
 
     def explain(self, query, *, files=None, limit=5, since=None, use_index=None, as_json=False, include_history=False):
         if use_index is None:

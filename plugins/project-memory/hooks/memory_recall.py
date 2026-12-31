@@ -898,15 +898,10 @@ def recall_tasks(
 
     filtered_out = []
 
-    def _record_filtered(task, reason: str, detail: str = ""):
+    def _record_filtered(task, reason: str):
         if include_explain:
-            filtered_out.append({
-                "task_id": task["task_id"],
-                "title": task["display_title"] or (task["heading_line"] or "").lstrip("# ").strip() or "(无标题)",
-                "source": task["rel_path"],
-                "reason": reason,
-                "detail": detail,
-            })
+            # A rejected candidate may be unrelated or suppressed. Do not expose its content.
+            filtered_out.append({"task_id": task["task_id"], "reason": reason})
 
     scored_candidates = []
     explain_by_id: dict[str, dict] = {}
@@ -922,16 +917,16 @@ def recall_tasks(
 
         # Invalidated (stopped from default recall) and pure governance wrapper records are excluded unless --include-history
         if not include_history and gov_status == "invalidated":
-            _record_filtered(task, "governance_invalidated", gov_st.get("suppression_reason") or "已停止召回")
+            _record_filtered(task, "governance_invalidated")
             continue
         if not include_history and gov_st and gov_st.get("is_governance_wrapper"):
-            _record_filtered(task, "governance_wrapper", "治理记录包装项（仅 --include-history 显示）")
+            _record_filtered(task, "governance_wrapper")
             continue
 
         # Hard filter when caller explicitly passes --file
         if qinfo["file_filters"]:
             if not all(_match_file_filter(ff, exp_files, inf_files, renames) for ff in qinfo["file_filters"]):
-                _record_filtered(task, "file_filter_mismatch", ", ".join(qinfo["file_filters"]))
+                _record_filtered(task, "file_filter_mismatch")
                 continue
 
         # 1. Lexical coverage & BM25-like saturated match
@@ -956,7 +951,7 @@ def recall_tasks(
         if qinfo["strict_entities"] and not qinfo["file_filters"]:
             entity_hit_ratio = (len(qinfo["strict_entities"]) - len(unseen_strict)) / len(qinfo["strict_entities"])
             if entity_hit_ratio == 0.0:
-                _record_filtered(task, "strict_entity_missing", ", ".join(unseen_strict[:4]))
+                _record_filtered(task, "strict_entity_missing")
                 continue
             coverage = coverage * (0.45 + 0.55 * entity_hit_ratio)
 
@@ -1009,7 +1004,7 @@ def recall_tasks(
 
         # Evidence sufficiency gate before adding recency / todo / generic intent bonuses
         if coverage < w["min_coverage"]:
-            _record_filtered(task, "low_coverage", f"coverage={coverage:.3f} < {w['min_coverage']}")
+            _record_filtered(task, "low_coverage")
             continue
 
         # 5. Open todo / continuation signal
@@ -1069,17 +1064,13 @@ def recall_tasks(
             + todo_contrib + recency_contrib + ref_contrib
         )
         if total_score < w["min_score"]:
-            _record_filtered(task, "low_score", f"score={total_score:.3f} < {w['min_score']}")
+            _record_filtered(task, "low_score")
             continue
 
         # Superseded tasks are filtered from default recall, while promoting their active replacement!
         if not include_history and gov_status == "superseded":
             rep_id = gov_mod.resolve_active_replacement(gov_state, tid) if gov_mod and gov_state else None
-            _record_filtered(
-                task,
-                "governance_superseded",
-                f"已被 {rep_id or gov_st.get('superseded_by')} 替代",
-            )
+            _record_filtered(task, "governance_superseded")
             if rep_id:
                 superseded_promotions[rep_id].append((tid, total_score))
             continue
@@ -1288,10 +1279,10 @@ def recall_tasks(
     seen_ids: set[str] = set()
     for score, date_ord, task, clues, task_todos in scored_candidates:
         if task["task_id"] in seen_ids:
-            _record_filtered(task, "deduplicated", "重复任务标识")
+            _record_filtered(task, "deduplicated")
             continue
         if len(deduped) > 0 and score < min_rel:
-            _record_filtered(task, "below_top_ratio", f"score={score:.3f} < {min_rel:.3f}")
+            _record_filtered(task, "below_top_ratio")
             continue
         seen_ids.add(task["task_id"])
         deduped.append((score, task, clues, task_todos))
@@ -1299,7 +1290,7 @@ def recall_tasks(
     truncated = len(deduped) > limit
     if truncated and include_explain:
         for _, task, _, _ in deduped[limit:]:
-            _record_filtered(task, "limit_truncated", f"超出 --limit {limit}")
+            _record_filtered(task, "limit_truncated")
     selected = deduped[:limit]
 
     results = []
@@ -1358,7 +1349,7 @@ def recall_tasks(
     return payload
 
 
-def format_recall_text(hooks_mod, payload: dict, query: str) -> str:
+def format_recall_text(hooks_mod, payload: dict, query: str, *, include_history=False) -> str:
     """Format L1 recall results strictly within RECALL_CHAR_LIMIT, preserving source & ID first."""
     results = payload["results"]
     if not results:
@@ -1366,6 +1357,8 @@ def format_recall_text(hooks_mod, payload: dict, query: str) -> str:
 
     header = f"以下召回结果仅作为历史资料（共 {len(results)} 条，按相关度排序）：\n"
     footer = "\n展开详情：将读取命令中的 read 换成 expand <TASK_ID>"
+    if include_history:
+        footer += "（时间线受字符预算限制，完整记录见 --json）"
     omission_reserve = 64
     budget = RECALL_CHAR_LIMIT - len(header) - len(footer)
 
@@ -1385,6 +1378,13 @@ def format_recall_text(hooks_mod, payload: dict, query: str) -> str:
             f"{item['source']}:L{item['start_line']}-L{item['end_line']} | ID: {item['task_id']}"
         )
         detail_lines = []
+        if include_history and gov.get("history"):
+            detail_lines.append("   治理时间线：")
+            for event in gov["history"]:
+                detail_lines.append(
+                    f"   {event['date']} {event['op']}（{hooks_mod.clip(event['reason'], 64)}）"
+                    f" [{event['source']}]"
+                )
         if gov.get("supersedes"):
             detail_lines.append("   替代来源：" + ", ".join(gov["supersedes"][:3]))
         if gov.get("superseded_by"):
