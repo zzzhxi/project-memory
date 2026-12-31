@@ -155,6 +155,14 @@ class ReleaseFixTests(unittest.TestCase):
             list(pool.map(writer, range(12)))
         self.assertCountEqual(completed, range(12))
 
+    def test_archived_date_spelling_roundtrip(self):
+        archive = self.p.memory / "archive"
+        archive.mkdir()
+        (archive / "20251201.md").write_bytes(b"## legacyXYZ\nlegacyXYZ issue")
+        for indexed in (True, False):
+            hit = self.recall.recall_tasks(self.p, hooks, "legacyXYZ", use_index=indexed)["results"][0]
+            self.assertEqual(self.recall.expand_task(self.p, hooks, hit["task_id"])["source"], hit["source"])
+
     def test_drafts_reject_reserved_metadata(self):
         before = self.log.read_bytes()
         for label in (f"project-memory-task:{A}", "project-memory-turn:" + "b"*32, "codex-turn:" + "c"*32):

@@ -1452,14 +1452,14 @@ def _candidate_files_for_id(project, task_id: str, today: date):
         return [(summary_path, "MEMORY.md", None, 0)] if summary_path is not None else []
     if m := re.match(r"^d_(\d{4})(\d{2})(\d{2})_", task_id):
         iso = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
-        fname = f"{iso}.md"
-        out = []
-        daily = project.memory / fname
-        if daily.is_file() and project._file_is_safe(daily):
-            out.append((daily, fname, iso, 1))
-        arch = project.memory / "archive" / fname
-        if arch.is_file() and project._file_is_safe(arch):
-            out.append((arch, f"archive/{fname}", iso, 2))
+        # Preserve the actual spelling, including compact ISO and week dates.
+        out = [(p, p.name, iso, 1) for day, p in project.dated_logs(today) if day.isoformat() == iso]
+        for arch in project.archive_files():
+            try:
+                if date.fromisoformat(arch.stem).isoformat() == iso:
+                    out.append((arch, f"archive/{arch.name}", iso, 2))
+            except ValueError:
+                continue
         return out
     if m := re.match(r"^d_(a[0-9a-f]{7})_", task_id):
         target_scope = m.group(1)
