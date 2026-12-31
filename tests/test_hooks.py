@@ -284,11 +284,19 @@ class ProjectMemoryHooks(unittest.TestCase):
         self.assertIn(second.strip(), project.status())
         self.assertFalse(self.memory.exists())
         self.assertNotIn(second.strip(), project.session_policy())
-        diagnostic.write_text("private\nunexpected text", encoding="ascii")
-        self.assertNotIn("private", project.status())
-        with patch.object(hooks, "atomic_write", side_effect=PermissionError("private")):
+        # macOS temporary paths legitimately start with /private/var/...
+        marker = "invalid-diagnostic-8eaa22"
+        malformed = marker + "\nunexpected diagnostic payload"
+        diagnostic.write_text(malformed, encoding="ascii")
+        with patch.object(project, "workspace", self.workspace / "private" / "var"):
+            status = project.status()
+        self.assertIn("private", status)
+        for line in malformed.splitlines():
+            self.assertNotIn(line, status)
+        self.assertNotIn("最近一次 Hook 异常（历史）", status)
+        with patch.object(hooks, "atomic_write", side_effect=PermissionError(marker)):
             project.record_error("Baseline", "ScanLimit")
-        self.assertEqual(diagnostic.read_text(encoding="ascii"), "private\nunexpected text")
+        self.assertEqual(diagnostic.read_text(encoding="ascii"), malformed)
 
     def test_long_windows_state_path_handles_both_hosts_and_draft(self):
         root = self.workspace / ("x" * max(10, 206 - len(str(self.workspace))))

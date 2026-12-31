@@ -1826,7 +1826,7 @@ def format_doctor_text(report: dict) -> str:
         f"Python：{report['python']}",
         f"工作区状态：{state_map.get(report['workspace_state'], report['workspace_state'])}",
         f"目录可写：{'否（只读或权限受限）' if report['readonly_workspace'] else '是'}",
-        f"Windows 扩展长路径：{'已启用 (\\\\?\\)' if report['windows_extended_path'] else '未触发'}",
+        "Windows 扩展长路径：" + ("已启用 (\\\\?\\)" if report["windows_extended_path"] else "未触发"),
         report["git"]["detail"],
     ]
     if report["legacy_hooks_conflict"]:
