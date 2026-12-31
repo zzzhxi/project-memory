@@ -24,9 +24,13 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 桌面端通过 **Customizations → Hooks** 查看。也可以通过 `agy plugin install ./plugins/project-memory` 安装同一个原生插件包，但包根 `plugins/project-memory/hooks.json` 直接调用 `python ./hooks/project_memory.py`，要求全局 `PATH` 中存在可用的 `python` 命令；使用 Conda、虚拟环境或未将 `python` 加入 `PATH` 时，优先使用 `python install.py antigravity`（安装器会把当前 Python 解释器和脚本的绝对路径写入 `~/.gemini/config/hooks.json`）。每个 Antigravity 配置只选一种安装方式。
 
-### 1.0.0 候选版验收
+### 1.0.0 正式发布与升级
 
-本分支用于[1.0.0 对照实验与发布验收](docs/benchmarks/1.0.0.md)。候选包沿用 0.9.3 的 Markdown 格式、索引 schema v3 和解析器 v4。无需迁移原文。验收时使用独立工作区和客户端配置，保留现有插件与尚未追加的草稿。
+1.0.0 在 0.9.3 的基础上完成三平台（Windows / macOS / Ubuntu × Python 3.10 / 3.11 / 3.13）回归、双端真机会话验收及同条件性能/召回对照（详见 [1.0.0 验收报告](docs/benchmarks/1.0.0.md)）。
+
+- **兼容性与无迁移升级**：沿用现有 Markdown 原文格式、索引 schema v3 和解析器 v4，无需迁移 `.workbuddy/memory/`。从 0.8.x 或 0.9.0–0.9.2 升级后，旧版 `index.sqlite3` 会在下次 `search`/`recall` 时自动重建，也可手动运行 `reindex`。升级前请先处理未追加的草稿，并用 `doctor` 检查是否存在未完成的清除事务（0.9.2 旧事务日志需人工核实，不可复用旧确认口令）。
+- **回退步骤**：如需回退至 0.9.3，使用相同安装入口重新安装对应版本即可；原有 Markdown、回执、草稿和恢复清单均会保留，必要时可通过 `search --no-index` / `recall --no-index` 核对原文。已确认执行的 `govern purge` 永久清除不可撤销。
+- **已知边界与限制**：`govern purge` 无法清理 Git 暂存区、历史提交、远程仓库或外部备份；在 Windows 长绝对路径与 64 位会话哈希下，开局 `SessionStart` 额外上下文约 507–566 tokens（空白工作区 491 tokens），为保证命令不截断而保留完整路径。
 
 ### 从 0.9.x 升级到 0.9.3
 
@@ -47,7 +51,7 @@ Antigravity 安装程序合并 `~/.gemini/config/hooks.json`。重装时会替�
 
 升级前先处理旧会话尚未写入的草稿。更新后新开本地聊天，旧聊天里保存的命令可能仍指向旧版缓存。请勿把旧稿交给新一轮的 `draft` 命令。
 
-在新聊天中，把开局读取命令中的 `read` 换成 `status` 或 `doctor`，保留脚本路径和 `--workspace` 参数。核对首行版本与安装包是否一致。0.9.3 显示 `Project Memory 0.9.3`，候选包显示 `Project Memory 1.0.0`。查看治理诊断请用 `doctor`。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
+在新聊天中，把开局读取命令中的 `read` 换成 `status` 或 `doctor`，保留脚本路径和 `--workspace` 参数。核对首行版本与安装包是否一致（1.0.0 显示 `Project Memory 1.0.0`）。查看治理诊断请用 `doctor`。若版本不符，检查输出中的脚本路径和安装时的 `CODEX_HOME`。直接运行源码目录里的脚本只能确认源码版本。
 
 ## 工作区行为
 

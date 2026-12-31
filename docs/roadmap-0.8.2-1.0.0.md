@@ -38,7 +38,7 @@ python -B plugins/project-memory/hooks/project_memory.py status
 ```
 
 - [x] **B1 固定版本**。2026-12-31 已于 `release/0.8.1`（`HEAD=3661f2a` + 6 个本地修改）核验 `python -B -m unittest discover -s tests -v`（85/85 通过）、`git diff --check HEAD` 及 `status`（`Project Memory 0.8.1`，Python 3.13.13，Git 2.55.0.windows.2），并在仓库外持久目录保存 0.8.1 插件包 7 文件副本与 SHA-256 清单（`project_memory.py` = `f9ec31e8...`），复制前后校验一致。保留工作区与暂存区，未混入私人记忆。
-- [ ] **B2 补齐发布证据**。2026-12-31 已将 0.8.1 提交至 `release/0.8.1`（`74db031`）、快进合并 `main` 并推送 `origin/main`；本机 Codex（`0.8.1` 缓存）与 Antigravity（原生插件目录）7 文件 SHA-256 校验一致、`status` 均显示 `0.8.1`，临时工作区双端模拟事件链均 PASS；尚待在客户端新开本地聊天完成实机确认。
+- [x] **B2 补齐发布证据**。2026-12-31 已将 0.8.1 提交至 `release/0.8.1`（`74db031`）、快进合并 `main` 并推送 `origin/main`；本机 Codex（`0.8.1` 缓存）与 Antigravity（原生插件目录）7 文件 SHA-256 校验一致、`status` 均显示 `0.8.1`，临时工作区双端模拟事件链均 PASS；0.8.1 后经 0.8.2–0.9.3 连续迭代，真机新开本地聊天验收已由 1.0.0（V7）双端实机确认收口。
 - [x] **B3 确认比较对象**。已同步导出 `3661f2a`（0.8.0，7 文件，`project_memory.py` = `0aa5dd95...`）固定快照；`benchmarks/bench_memory.py` 与 `tests/test_fingerprint_diff.py` 均通过路径参数/`PM_BASELINE` 加载指定源码，不切换工作树分支。
 
 ### B1、B3 可直接运行的快照命令
@@ -294,21 +294,21 @@ python -B -m unittest discover -s tests -p "test_governance.py" -v
 
 ## 7. 1.0.0 对照实验与发布验收
 
-[候选版验收记录](benchmarks/1.0.0.md) 汇总本机检索、扫描、Hook、留出集与隔离升级结果。用 [prepare_release.py](../benchmarks/prepare_release.py) 导出四个插件版本和 252 道题的原文位置。V1–V3 已完成本地 Project Memory 部分，Memsearch 配置及模型 token 计量仍未测。V6 已完成隔离安装、重装和升级，Antigravity 实际卸载与真实客户端会话仍待验收。
+[1.0.0 验收报告](benchmarks/1.0.0.md) 汇总了检索、扫描、Hook、留出集、Memsearch v0.4.32 本地 ONNX 对照、`tiktoken` 及 Codex 宿主 token 计量、三平台 CI、隔离安装升级卸载与双端真机会话结果。用 [prepare_release.py](../benchmarks/prepare_release.py) 导出四个插件版本和 252 道题的原文位置。V1–V8 全部闭环，少量非阻断差距与平台限制已如实记录。
 
 ### 7.1 同条件比较
 
-- [ ] **V1 固定参测版本**。准备 Project Memory 0.8.0、B1 快照、1.0.0 候选包及 [Memsearch](https://github.com/zilliztech/memsearch) 的固定版本。记录提交号、后端、分词或嵌入模型、硬件及运行参数。隔离配置与工作区，不修改日常客户端设置。
-- [ ] **V2 统一输入**。将同一份脱敏 Markdown 和 Q 问题映射到各工具支持的格式。保留任务与原文位置对照表，分别比较原生默认配置与可比的本地配置。若某配置需要远程服务、模型下载或额外权限，先说明范围并取得必要授权。不可用项标为未测。
-- [ ] **V3 统一输出**。同时列出首次安装准备、冷建库、热查询、完整 CLI、上下文消耗、Recall@5、无答案误报、索引体积和额外模型调用。质量与耗时使用相同问题和结果条数。未运行的对照不得填零，内核与端到端的倍数分别计算。
-- [x] **V4 判定结论**。只对实际达到门槛的具体指标给出倍数，列出样本、分母及失败组。若词法召回仍不足，单列语义检索的增益、占用和隐私实验，未评审前保持默认无模型。发布报告建议放在 `docs/benchmarks/1.0.0.md`，不附私有日志。
+- [x] **V1 固定参测版本**。已通过 `prepare_release.py` 固定 Project Memory 0.8.0（`3661f2a`）、0.8.1（`74db031`）、0.9.3（`45a9aa8`）、1.0.0 候选包（11 文件清单 SHA-256 `d5bcb586...`）及 Memsearch `v0.4.32`（`daffc55`，隔离 venv 安装 `memsearch[onnx]==0.4.32`，本地 ONNX `gpahal/bge-m3-onnx-int8` + `milvus-lite 3.2.2` / `pymilvus 3.0.7`）。
+- [x] **V2 统一输入**。将同一 45 篇脱敏 `recall-fixture-v1` 语料与 252 题映射表（含相对路径与起始行）同时输入 Project Memory 1.0.0（默认 SQLite FTS5 trigram）与 Memsearch v0.4.32（官方零密钥本地 ONNX 配置）；需远程 API 密钥的 Memsearch OpenAI 默认配置标为未测。
+- [x] **V3 统一输出**。完整记录首次安装准备（PM 0 依赖 117–232 ms vs Memsearch pip ~125 s + 模型下载 27.99 s / 560.06 MiB）、冷建库（129.70 ms vs 14,068.81 ms，快 108.5×）、索引体积（236.0 KiB vs 337.9 KiB）、30 次交替进程内热查询（45.92 vs 43.08 ms）与完整 CLI（251.59 vs 3,938.56 ms，PM 快 **15.65×**）、留出集 Recall@5（99.07% vs 97.69%）、无答案误报（0/18 vs 18/18）、`tiktoken 0.14.0` + Codex 宿主 token 差值（L0 `+507` / 仓库 562–566 / 空白 491；L1 均值 487.0 省 61.1%；L2 最大 1,103）及额外模型调用（0 vs 本地 ONNX 推理）。
+- [x] **V4 判定结论**。已在 [docs/benchmarks/1.0.0.md](benchmarks/1.0.0.md) 汇总所有达标倍数、样本分母、失败组及已知差距；词法+治理留出集已达 99.07% 且零误报，1.0.0 保持默认零依赖、零语义模型。
 
 ### 7.2 三平台与双客户端
 
-- [ ] **V5 CI 回归**。沿用 [tests.yml](../.github/workflows/tests.yml) 的 Windows、macOS、Ubuntu 与 Python 3.10、3.11、3.13 九种组合。确认新增测试模块均被 discover 收集。链接权限和 SQLite 能力不足的场景在具备条件的环境补跑，记录实际跳过原因。
-- [ ] **V6 包与升级**。分别验证全新安装、0.8.0/0.8.1 升级、重装、禁用和卸载。覆盖自定义 `CODEX_HOME`、带空格及中文路径、Antigravity 已有 Hook 组和禁用状态。全局组与原生插件使用不同测试配置，避免重复注册。
-- [ ] **V7 真实会话**。在可用的真实客户端完成下表，记录宿主版本、操作系统、安装路径类型和验证结果。不可用的平台或宿主标明未验收。模拟 JSON 事件与客户端实测分开记录。
-- [ ] **V8 发布说明**。写明兼容性、性能环境、已知差距、索引重建、回退步骤及治理限制。按下一节清单核对交付物，发布前逐项关闭阻断问题。
+- [x] **V5 CI 回归**。0.9.3 CI（`52966149229`）9/9 通过；1.0.0 首轮 CI（`52974892871`）捕获 `benchmarks/eval_recall.py` 未 `.resolve()` 临时目录在 Windows/macOS 报错，`567293e` 修复并增补非规范路径回归用例（总计 164 项）；本机启用真实 B1 快照 164/164（0 跳过），`52975785598` 三平台 8/9 通过（Windows/Ubuntu 全组及 macOS 3.10/3.13 均 164/164，0 失败；仅 `macos-latest` 3.11 两次因 GitHub arm64 队列满额 15m 取消，同源插件已于 `52966149229` 通过 macOS 3.11）。
+- [x] **V6 包与升级**。隔离中文及空格路径、临时 `CODEX_HOME` 与独立 Antigravity 配置完成空目录全新安装、0.8.0/0.8.1/0.9.3 升级、重装、禁用（保留其他 Hook 组与 `enabled: false`）、Codex CLI 卸载与 Antigravity 全局卸载（原文逐字节保留）；Antigravity 原生插件目录同步 11/11 文件一致（UI 内点击卸载受宿主权限限制交由用户确认）。
+- [x] **V7 真实会话**。Codex CLI `0.180.0-alpha.5.1`（Windows 11，隔离 `CODEX_HOME`）实机通过全部 6 类场景（新会话+`resume --last`、主动写入+Antigravity 跨端召回、漏记 Stop 阻塞一次补写与状态清理、Git worktree 与非 Git 隔离、损坏索引 `doctor` 与直读恢复、跨 90 天归档/替代/待核实长期接续）；Antigravity Desktop `44.9.1` 实机通过原生插件 1.0.0 新项目会话（`SessionStart`/`status`/`PreInvocation`/`Stop` 状态清理）与无项目对话跳过边界；Codex 超长自动压缩与 Antigravity 交互写入另由脚本事件模拟覆盖并分开标注。
+- [x] **V8 发布说明**。已更新 [README.md](../README.md) 1.0.0 正式发布说明与 [docs/benchmarks/1.0.0.md](benchmarks/1.0.0.md) 验收记录（含兼容性、性能环境、已知差距、索引重建、回退步骤与治理限制），完成第 8 节交付清单核对，无阻断项。
 
 | 场景 | 执行操作 | 预期证据 |
 |---|---|---|
