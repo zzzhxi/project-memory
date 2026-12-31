@@ -425,6 +425,8 @@ def task_body(lines, start, end):
         elif not in_table and i + 1 < end:
             in_table = bool(TABLE_DIVIDER.fullmatch(lines[i + 1][0]))
         if kind is None:
+            if TASK_ID_COMMENT.fullmatch(line) or RECEIPT_COMMENT.fullmatch(line):
+                raise ValueError(f"第 {i + 1} 行含保留的任务 ID 或回执，示例请放入代码围栏。")
             if not in_table:
                 validate_body_line(line, i + 1)
             if DRAFT_HEADING.match(line):  # Level-one headings already delimit the tasks.
@@ -1757,6 +1759,12 @@ class ProjectMemory:
                 raise OSError("Daily log must be stored inside the workspace memory directory.")
             if text is None or prepared_at.date() != today:
                 text = task_entry(markdown, title, now, include_task_ids=True)
+            if log.exists():
+                with log.open(encoding="utf-8-sig", errors="replace") as source:
+                    try:
+                        deque(code_aware_lines(source, require_closed=True), maxlen=0)
+                    except ValueError as exc:
+                        raise ValueError(f"{log.name} 已有日志围栏异常，暂停追加，请核对原文。{exc}") from exc
             marker = f"\n\n<!-- project-memory-turn:{receipt} -->\n" if receipt else ""
             with log.open("ab") as file:
                 separator = "\n\n" if file.tell() else ""

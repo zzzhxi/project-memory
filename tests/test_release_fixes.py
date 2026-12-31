@@ -119,6 +119,14 @@ class ReleaseFixTests(unittest.TestCase):
         self.assertEqual(self.db.read_bytes(), before)
         self.assertEqual(json.loads(self.p.doctor(as_json=True))["git"]["status"], "runtime_exposed")
 
+    def test_damaged_fence_blocks_append(self):
+        before = b"## old\n~~~python\nprint(1)\n"
+        self.log.write_bytes(before)
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "围栏"):
+                self.p.append("# ok\nnew", "f" * 32)
+            self.assertEqual(self.log.read_bytes(), before)
+
     def test_synchronized_lock_burst(self):
         barrier = threading.Barrier(12, timeout=10)
         completed = []
@@ -134,3 +142,12 @@ class ReleaseFixTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=12) as pool:
             list(pool.map(writer, range(12)))
         self.assertCountEqual(completed, range(12))
+
+    def test_drafts_reject_reserved_metadata(self):
+        before = self.log.read_bytes()
+        for label in (f"project-memory-task:{A}", "project-memory-turn:" + "b"*32, "codex-turn:" + "c"*32):
+            line = f"<!-- {label} -->"
+            with self.assertRaises(ValueError):
+                self.p.append("# normal\nbody\n# extra\n" + line, "e"*32)
+            self.assertEqual(self.log.read_bytes(), before)
+            hooks.task_entry("# example\n~~~\n" + line + "\n~~~", None, hooks.datetime.now())
